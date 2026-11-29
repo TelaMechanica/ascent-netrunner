@@ -1,13 +1,18 @@
 # ASCENT Netrunner
 
-A standalone widget that manages an Ascent receiver's **network** -- the NIC
-readout, VRX Wi-Fi (access point / client / routing) and a host-local USB/Wi-Fi
-start-up draft. It runs on its own, like the Tracker widget: its own `widget/`
-UI, its own loopback `host/widget_server.py`, and the full Netrunner engine
-vendored under `host/`.
+## What it does
 
-This is a public, full-fat widget: it ships the complete engine, not a sanitized
-subset.
+A standalone widget that manages an Ascent receiver's **network**. From its own UI you
+can read the receiver's NICs and Wi-Fi hardware, run the receiver as a **Wi-Fi access
+point** (SSID / passphrase / channel) or join it to a network as a **client**, install
+and manage its Wi-Fi tools, set up **IP forwarding** (so a phone on the receiver's
+Wi-Fi can reach past it — including the CoT path), configure the **USB↔Wi-Fi handoff**,
+and make any of it survive a reboot. Pro-board radios are handled too.
+
+It runs on its own, like the Tracker widget: its own `widget/` UI, its own loopback
+`host/widget_server.py`, and the **full Netrunner engine** vendored under `host/` —
+this is a public, full-fat widget, not a sanitized subset. The base application only
+scans, moves and loads/unloads it.
 
 ## Layout
 
