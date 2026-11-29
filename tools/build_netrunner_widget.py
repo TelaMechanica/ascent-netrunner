@@ -31,6 +31,7 @@ FILES = (
     'host/netrunner_persist.py',
     'host/netrunner_pro.py',
     'host/widget_server.py',
+    'host/widget_versions.py',
     'widget/index.html',
     'widget/netrunner.css',
     'widget/netrunner.js',

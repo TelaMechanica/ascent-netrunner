@@ -21,7 +21,19 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "host"))
 
 import netrunner_host  # noqa: E402
+import netrunner_observation as _obs  # noqa: E402
 import widget_server  # noqa: E402
+
+
+def _observation_wire(digest=None):
+    """A well-formed (empty-section) compound observation, as the receiver's
+    shell would emit it for the single-round-trip document read."""
+    lines = []
+    for name in _obs.commands(digest):
+        lines += ["%s BEGIN %s" % (_obs.PREFIX, name), "",
+                  "%s END %s 0" % (_obs.PREFIX, name)]
+    lines.append("%s COMPLETE" % _obs.PREFIX)
+    return "\n".join(lines) + "\n"
 
 
 class FakeTransport:
@@ -31,6 +43,8 @@ class FakeTransport:
     def run(self, command, timeout=30):
         if self.barrier is not None:
             self.barrier()
+        if _obs.PREFIX in command:
+            return {"stdout": _observation_wire(), "rc": 0}
         return {"stdout": "", "rc": 0}
 
 

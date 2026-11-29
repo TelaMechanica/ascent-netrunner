@@ -32,7 +32,9 @@ from pathlib import Path
 
 import netrunner
 import netrunner_channels
+import netrunner_observation
 import netrunner_persist
+import widget_versions
 import local_settings
 
 # The receiver Wi-Fi bundle (hash-pinned, produced by receiver/build-max.sh).
@@ -127,6 +129,10 @@ class NetrunnerHost:
         fw = self.target.get("firmware")
         doc = netrunner.document(device_name=name, firmware=fw)
         doc["expected_target"] = {k: self.target.get(k) for k in _RESTORE_TARGET_FIELDS}
+        # Version rows are a property of this build, not of the receiver: set them
+        # before any early return so the UI reports them even when unreachable.
+        doc["control_version"] = widget_versions.NETRUNNER_VERSION
+        doc["bundled_tools_version"] = widget_versions.NETRUNNER_TOOLS_VERSION
         doc["device_name"] = name
         try:
             doc["usb_handoff"] = self.usb_handoff_document()
@@ -146,11 +152,30 @@ class NetrunnerHost:
                 return doc
         doc["ap_warnings"] = netrunner.ap_warnings()
         session = self.session
-        read = lambda command, timeout: session.transport.run(command, timeout=timeout)
         try:
-            expected_tools, _ = self._expected_tools()
+            observation = None
+            expected_tools, release_version = self._expected_tools()
+            if release_version:
+                doc["bundled_tools_version"] = release_version
             doc["reachable"] = True
             doc["reason"] = None
+            if self.is_max:
+                # One compound SSH read for the whole MAX network observation
+                # instead of a round trip per field, mirroring the full build's
+                # netrunner_document. A single configured receiver means the
+                # baseline's receiver-swap/access-epoch guard is not needed; a
+                # malformed/failed read still fails closed via the except below.
+                digest = expected_tools.get(netrunner_channels.NAME)
+                radio_args = self._radio_args()
+                command = netrunner_observation.command(digest, **radio_args)
+                raw = session.transport.run(command, timeout=35)
+                observation = netrunner_observation.parse(
+                    raw.get("stdout", ""), digest, **radio_args)
+
+            def read(command, timeout):
+                return (observation[command] if observation is not None
+                        else session.transport.run(command, timeout=timeout))
+
             nics = read(netrunner.nic_read_command(), 40)
             doc["observed"] = netrunner.observe(interfaces_text=nics.get("stdout", ""))
             st = read(netrunner.ap_status_command(**self._radio_args()), 40)
