@@ -75,6 +75,7 @@ async function post(route, body) {
 }
 
 async function reloadNetrunner() {
+  if (state.netrunnerLoading) return;
   const request = { epoch: state.epoch };
   state.netrunnerRequest = request; state.netrunnerLoading = true;
   try {
@@ -99,7 +100,7 @@ function netrunnerPanel() {
   if (d === null && !state.netrunnerLoading && !state.netrunnerBusy) reloadNetrunner();
   if (!d) return (state.netrunnerBusy ? panel('NETWORK', kv('Operation', state.netrunnerBusy, false)) : loadingValues());
 
-  let b = '';
+  let b = `<div class="toolbar"><button class="secondary" id="nrRefresh" ${state.netrunnerLoading || state.netrunnerBusy ? 'disabled' : ''}>REFRESH NETWORK</button></div>`;
   if (!d.reachable) {
     b += kv('Receiver', val('NOT READ', 'warnc'), false)
       + notice(d.reason || 'The receiver could not be read.');
@@ -213,7 +214,7 @@ function netrunnerWifiPanel(d) {
     const u = nrUi(w);
     const clientSelected = u.mode === 'CLIENT' && cm.available;
     const radioOn = isAp || isClient || u.radio === 'on';
-    const sub = inner => `<div style="border-left:2px solid var(--line);padding:4px 0 4px 12px;margin:6px 0">${inner}</div>`;
+    const sub = inner => `<div class="nr-network-details">${inner}</div>`;
     b += kvControl('Wi-Fi radio', seg(btn('nrRadioOff', 'OFF', !radioOn, busy), btn('nrRadioOn', 'ON', radioOn, busy)));
     b += kvControl('Mode', seg(btn('nrModeApT', 'ACCESS POINT', !clientSelected, busy), btn('nrModeClientT', 'CLIENT', clientSelected, busy || !cm.available)));
     if (!cm.available && cm.reason) b += `<p class="muted">${esc(cm.reason)}</p>`;
@@ -405,6 +406,11 @@ async function updateNetrunnerStartup(applyNow) {
 
 /* --- binding -------------------------------------------------------------- */
 function bindNetrunner() {
+  $('#nrRefresh')?.addEventListener('click', () => {
+    if (state.netrunnerBusy) return;
+    reloadNetrunner();
+    render();
+  });
   const nrMode = () => ((state.netrunner || {}).wifi || {}).mode;
   const nrDraft = () => state.nrUi || (state.nrUi = {});
 
@@ -499,5 +505,4 @@ viewTheme?.addEventListener('change', () => {
 $('#advanced')?.addEventListener('change', () => render());
 
 render();
-reloadNetrunner();
 setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot) reloadNetrunner(); }, 15000);

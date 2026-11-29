@@ -92,3 +92,5 @@ code{font:11px var(--mono)}
   .kv{grid-template-columns:minmax(0,1fr);gap:4px}
   .segmented{width:100%}
 }
+
+.nr-network-details { border-left: 2px solid var(--line); padding: 4px 0 4px 12px; margin: 6px 0; }
