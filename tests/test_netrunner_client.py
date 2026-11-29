@@ -199,6 +199,30 @@ def test_removal_takes_only_our_own_directory():
     assert "rm -rf /usrdata " not in cmd and "rm -rf / " not in cmd
 
 
+def test_tool_removal_checks_process_executable_without_touching_vendor_processes(tmp_path, monkeypatch):
+    import subprocess
+
+    tools = tmp_path / "netrunner"
+    supplicant = str(tools / "wpa_supplicant")
+    monkeypatch.setattr(N, "TOOLS_DIR", str(tools))
+    monkeypatch.setattr(N, "SUPPLICANT", supplicant)
+    prefix = (
+        'pidof() { echo 123; }; '
+        'readlink() { if [ "$1" = "/proc/123/exe" ]; then echo "$FIXTURE_EXE"; '
+        'else command readlink "$@"; fi; }; '
+    )
+    for executable, expected in [
+        ("/fixture/vendor/wpa_supplicant", 0),
+        (supplicant, 1),
+        (supplicant + " (deleted)", 1),
+    ]:
+        result = subprocess.run(
+            ["sh", "-c", prefix + N.tools_remove_preflight()],
+            env={"FIXTURE_EXE": executable}, capture_output=True, timeout=5,
+        )
+        assert result.returncode == expected
+
+
 # --------------------------------------------------------------------------- #
 # Scanning
 # --------------------------------------------------------------------------- #

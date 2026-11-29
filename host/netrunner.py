@@ -1355,10 +1355,16 @@ fi"""
 
 def tools_remove_preflight() -> str:
     parent = TOOLS_DIR.rsplit("/", 1)[0]
-    return (f"command -v pidof >/dev/null && ! pidof wpa_supplicant >/dev/null && "
-            f"test ! -L {TOOLS_DIR} && "
+    return (f"command -v pidof >/dev/null && test ! -L {TOOLS_DIR} && "
             f'{{ [ ! -e {parent} ] || [ "$(readlink -f {parent})" = {parent} ]; }} && '
-            f'{{ [ ! -e {TOOLS_DIR} ] || [ -d {TOOLS_DIR} ]; }}')
+            f'{{ [ ! -e {TOOLS_DIR} ] || [ -d {TOOLS_DIR} ]; }} && '
+            '{ nr_pids=$(pidof wpa_supplicant) || test "$?" -eq 1 || exit 1; '
+            'for nr_pid in $nr_pids; do '
+            'case "$nr_pid" in *[!0-9]*) exit 1;; esac; '
+            'nr_exe=$(readlink "/proc/$nr_pid/exe") || '
+            '{ [ ! -d "/proc/$nr_pid" ] && continue; exit 1; }; '
+            f"case \"$nr_exe\" in {SUPPLICANT}|'{SUPPLICANT} (deleted)') exit 1;; esac; "
+            'done; }')
 
 
 def tools_remove_command() -> str:
