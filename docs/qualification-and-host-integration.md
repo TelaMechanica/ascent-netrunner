@@ -65,3 +65,22 @@ versions the receiver Wi-Fi tools and is separate.
   `receiver/` before it replaces the vendor binaries.
 - Standalone Widget Manager lifecycle admission for the Pro and Classic/Basic
   receiver profiles.
+
+## Receiver unload ownership
+
+AC+ installs three pinned executables under `/usrdata/ascent/netrunner`.
+NetRunner can separately create `boot.conf`, `wpa.conf`, startup backups,
+and the `/etc/init.d/S99znetrunner` hook. Its live AP and client modes also
+create temporary files. The existing standalone tool-removal route removes
+the executable files and startup hook and preserves saved Wi-Fi settings.
+It checks that the client is stopped before changing the receiver, and
+requires readback of the absence of the executables.
+
+Full Widget Manager **Unload** still needs an ownership check for the
+persistent and temporary files and the matching processes. NetRunner's
+regular Wi-Fi Off command can stop vendor Wi-Fi processes and power down
+shared radio hardware. Widget removal must scope process checks to
+NetRunner's own executable or configuration, and leave the vendor startup
+script, vendor configuration, and shared network resources in place.
+Verify the result over a management connection that remains available when
+NetRunner's Wi-Fi service stops.

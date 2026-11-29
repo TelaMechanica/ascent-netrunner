@@ -1354,14 +1354,18 @@ fi"""
 
 
 def tools_remove_preflight() -> str:
-    return "command -v pidof >/dev/null && ! pidof wpa_supplicant >/dev/null"
+    parent = TOOLS_DIR.rsplit("/", 1)[0]
+    return (f"command -v pidof >/dev/null && ! pidof wpa_supplicant >/dev/null && "
+            f"test ! -L {TOOLS_DIR} && "
+            f'{{ [ ! -e {parent} ] || [ "$(readlink -f {parent})" = {parent} ]; }} && '
+            f'{{ [ ! -e {TOOLS_DIR} ] || [ -d {TOOLS_DIR} ]; }}')
 
 
 def tools_remove_command() -> str:
     """Uninstall executable tools while retaining saved network configuration."""
     paths = [f"{TOOLS_DIR}/{name}" for name in SHIPPED_TOOLS]
     checks = " && ".join(f"test ! -e {path} && test ! -L {path}" for path in paths)
-    return (f"{tools_remove_preflight()} && test ! -L {TOOLS_DIR} && "
+    return (f"{tools_remove_preflight()} && "
             f"rm -f {' '.join(paths)} && {checks} && sync && echo {OK_NR} removed=yes")
 
 
