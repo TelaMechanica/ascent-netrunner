@@ -112,7 +112,8 @@ def test_tools_remove_leaves_boot_hook_alone_if_client_is_running():
     assert transport.commands == [netrunner.tools_remove_preflight()]
 
 
-def test_tools_remove_requires_the_removal_receipt():
+def test_tools_remove_requires_the_removal_receipt(monkeypatch):
+    monkeypatch.setattr(netrunner_host, "shipped_digests", lambda: {})
     host, transport = _host(lambda _: "")
     result = host.tools_remove()
     assert not result["ok"]

@@ -381,8 +381,11 @@ class NetrunnerHost:
         return {"ok": bool(observed.get("installed")), "tools": observed}
 
     def tools_remove(self, _body=None) -> dict:
-        startup = netrunner_persist.build_boot_script(**self._startup_args())
-        startup_digest = hashlib.sha256(startup.encode()).hexdigest()
+        startup_args = self._startup_args()
+        startup_digest = ''
+        if startup_args['channel_digest']:
+            startup = netrunner_persist.build_boot_script(**startup_args)
+            startup_digest = hashlib.sha256(startup.encode()).hexdigest()
         return self.apply_steps([
             {"step": "CHECK_NETWORK_STOPPED", "describe": "Check NetRunner Wi-Fi is stopped",
              "command": netrunner.tools_remove_preflight()},

@@ -288,7 +288,10 @@ def remove_steps(*, retain_settings=False, expected_script_digest=None) -> list:
     The binaries are deliberately NOT removed here -- see the module docstring.
     """
     guard = ''
-    if expected_script_digest is not None:
+    if expected_script_digest == '':
+        # No digest is available. A missing file is the only verified state.
+        guard = f'test ! -L {BOOT_SCRIPT} && test ! -e {BOOT_SCRIPT} && '
+    elif expected_script_digest is not None:
         if not isinstance(expected_script_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_script_digest):
             raise ValueError('Invalid startup script digest')
         guard = (f'test ! -L {BOOT_SCRIPT} && '
