@@ -1,0 +1,503 @@
+/* Standalone ASCENT Netrunner widget.
+ *
+ * Ported from Ascent Control's app.js Netrunner page (renderNetrunner,
+ * netrunnerPanel, netrunnerWifiPanel, netrunnerUsbHandoffPanel, nrRtspPanel,
+ * netrunnerBootModal, bindNetrunner). It is self-contained: the shared view
+ * helpers are inlined, the receiver document is read from this widget's own
+ * loopback server at GET /status, and every action posts to /api/netrunner/*.
+ */
+'use strict';
+
+/* --- inlined shared helpers (from app.js) --------------------------------- */
+const $ = sel => document.querySelector(sel);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const t = v => v;
+const safeErr = v => {
+  const x = String(v ?? '').replace(/[A-Z]:\\[^:\r\n]+/gi, '<local-path>')
+    .replace(/\\\\[^:\r\n]+/g, '<network-path>');
+  if (/failed to fetch/i.test(x)) return 'LOCAL RUNTIME REQUEST FAILED';
+  return x.slice(0, 240);
+};
+const humanError = v => {
+  if (v && typeof v === 'object') return humanError(v.message || v.error || '');
+  const raw = String(v ?? '').trim();
+  return raw ? safeErr(raw) : 'Something went wrong, and no reason was given.';
+};
+const val = (text, cls = '') => ({ __kv: 'styled', text, cls });
+function valText(v, cls) {
+  if (v && v.__kv === 'styled') return `<span class="${esc(v.cls || '')}">${esc(t(v.text ?? '—'))}</span>`;
+  return `<span class="${esc(cls || '')}">${esc(t(v ?? '—'))}</span>`;
+}
+function kv(k, v, mono = true) {
+  const tag = mono ? 'code' : 'span';
+  const inner = (v && v.__kv === 'styled')
+    ? `<${tag} class="${esc(v.cls)}">${esc(t(v.text ?? '—'))}</${tag}>`
+    : `<${tag}>${esc(t(v ?? '—'))}</${tag}>`;
+  return `<div class="kv"><span>${esc(t(k))}</span>${inner}</div>`;
+}
+function kvControl(k, html) {
+  return `<div class="kv"><span>${esc(k)}</span><span class="kv-control">${html}</span></div>`;
+}
+function panel(title, body) {
+  return `<div class="panel"><div class="panel-title">${esc(t(title))}</div><div class="panel-body">${body}</div></div>`;
+}
+function notice(text, cls = '') { return `<div class="notice ${cls}">${esc(t(text))}</div>`; }
+function loadingValues() { return '<div class="empty">LOADING VALUES…</div>'; }
+function advancedOn() { return $('#advanced')?.checked === true; }
+
+/* --- widget state --------------------------------------------------------- */
+const state = {
+  netrunner: null, netrunnerLoading: false, netrunnerRequest: null,
+  netrunnerBusy: null, netrunnerSteps: null, netrunnerError: null,
+  nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
+  nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
+  nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
+  nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
+};
+function invalidateNetrunnerRead() {
+  state.epoch += 1;
+  state.netrunner = null; state.netrunnerRequest = null; state.netrunnerLoading = false;
+}
+
+/* --- fetch helpers -------------------------------------------------------- */
+async function getJson(url, timeout = 45000) {
+  const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(timeout) });
+  const data = await response.json();
+  return { ok: response.ok, data };
+}
+async function post(route, body) {
+  const response = await fetch('/api/netrunner/' + route, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  return { ok: response.ok, data: await response.json() };
+}
+
+async function reloadNetrunner() {
+  const request = { epoch: state.epoch };
+  state.netrunnerRequest = request; state.netrunnerLoading = true;
+  try {
+    const { ok, data } = await getJson('/status');
+    if (state.netrunnerRequest !== request || request.epoch !== state.epoch) return;
+    state.netrunner = (ok && data && !data.error)
+      ? data
+      : { reachable: false, reason: data?.reason || data?.message || data?.error || 'Network status could not be read.' };
+  } catch {
+    if (state.netrunnerRequest === request && request.epoch === state.epoch)
+      state.netrunner = { reachable: false, reason: 'Network status could not be read.' };
+  } finally {
+    if (state.netrunnerRequest === request) {
+      state.netrunnerRequest = null; state.netrunnerLoading = false; render();
+    }
+  }
+}
+
+/* --- NETWORK + top-level page --------------------------------------------- */
+function netrunnerPanel() {
+  const d = state.netrunner;
+  if (d === null && !state.netrunnerLoading && !state.netrunnerBusy) reloadNetrunner();
+  if (!d) return (state.netrunnerBusy ? panel('NETWORK', kv('Operation', state.netrunnerBusy, false)) : loadingValues());
+
+  let b = '';
+  if (!d.reachable) {
+    b += kv('Receiver', val('NOT READ', 'warnc'), false)
+      + notice(d.reason || 'The receiver could not be read.');
+    return panel('NETWORK', b) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
+  }
+
+  const all = ((d.observed || {}).interfaces) || [];
+  const KNOWN = { wlan0: 'Wi-Fi', eth0: 'Wired network', usb0: 'USB to this computer' };
+  const ifs = all.filter(i => KNOWN[i.name]);
+  if (ifs.length) {
+    b += `<table><thead><tr><th>CONNECTION</th><th></th><th>ADDRESS</th></tr></thead><tbody>`
+      + ifs.map(i => `<tr><td>${esc(KNOWN[i.name])}</td>`
+        + `<td>${valText(i.up ? 'ON' : 'OFF', i.up ? 'okc' : 'muted')}</td>`
+        + `<td>${i.address ? esc(i.address.split('/')[0]) : '<span class="muted">none</span>'}</td></tr>`).join('')
+      + `</tbody></table>`;
+    const hidden = all.length - ifs.length;
+    if (hidden > 0 && advancedOn())
+      b += `<p class="muted">${hidden} internal interface${hidden === 1 ? '' : 's'} not shown: `
+        + `${all.filter(i => !KNOWN[i.name]).map(i => esc(i.name)).join(', ')}.</p>`;
+  } else {
+    b += notice('No network connections were reported by the receiver.');
+  }
+  return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
+}
+
+/* --- USB / Wi-Fi start-up draft ------------------------------------------- */
+function netrunnerUsbHandoffPanel(d) {
+  const h = d?.usb_handoff;
+  if (!h?.applicable_profile) return '';
+  const c = h.config || {};
+  let b = notice('Draft only: Wi-Fi driver and USB recovery unavailable.');
+  b += kvControl('Desired automatic Wi-Fi', `<input type="checkbox" id="nrHandoffEnabled"${c.enabled ? ' checked' : ''}>`)
+    + kvControl('USB connection timeout (s)', `<input class="text-input" id="nrHandoffTimeout" type="number" min="5" max="600" step="1" value="${esc(String(c.usb_timeout_seconds ?? 60))}">`)
+    + kvControl('Preferred Wi-Fi mode', `<select id="nrHandoffMode"><option value="AP"${c.wifi_mode === 'AP' ? ' selected' : ''}>Access point</option>`
+      + `<option value="CLIENT"${c.wifi_mode === 'CLIENT' ? ' selected' : ''}>Client</option></select>`)
+    + kv('Receiver applied', val('NO', 'muted'), false);
+  if (h.saved_valid === false) b += kv('Saved draft', val('INVALID — REVIEW BEFORE SAVING', 'warnc'), false);
+  if (state.nrHandoffResult) b += notice(safeErr(state.nrHandoffResult.text), state.nrHandoffResult.ok ? '' : 'error');
+  b += `<div class="toolbar"><button class="secondary" id="nrHandoffSave"${state.nrHandoffBusy ? ' disabled' : ''}>SAVE ON THIS PC</button></div>`;
+  return panel('USB / WI-FI STARTUP DRAFT', b);
+}
+
+/* --- RTSP server encoding (separate subsystem in AC+) --------------------- */
+function nrRtspPanel() {
+  return panel('RTSP SERVER ENCODING',
+    notice('RTSP server encoding is part of the integrated application and is not '
+      + 'exposed by the standalone Netrunner widget.'));
+}
+
+/* --- VRX Wi-Fi ------------------------------------------------------------ */
+function nrScanTable(rows) {
+  return `<table><thead><tr><th>NETWORK</th><th>SIGNAL</th><th>SECURITY</th><th></th></tr></thead><tbody>`
+    + rows.map(n => `<tr><td>${n.hidden ? `<span class="muted">(hidden) ${esc(n.bssid)}</span>` : esc(n.ssid)}</td>`
+      + `<td>${n.signal === null ? '—' : esc(String(n.signal)) + ' dBm'}</td>`
+      + `<td>${n.secured ? 'WPA2' : valText(val('OPEN', 'warnc'))}</td>`
+      + `<td>${n.hidden ? '' : `<button class="secondary" data-nr-join="${esc(n.ssid)}" data-nr-secured="${n.secured ? '1' : '0'}">USE</button>`}</td></tr>`).join('')
+    + `</tbody></table>`;
+}
+
+function nrUi(w) {
+  const u = state.nrUi || (state.nrUi = {});
+  const m = (w || {}).mode;
+  if (u.radio === undefined) u.radio = (m === 'AP' || m === 'CLIENT') ? 'on' : 'off';
+  if (u.mode === undefined) u.mode = (m === 'CLIENT') ? 'CLIENT' : 'AP';
+  if (u.addressing === undefined) u.addressing = 'DHCP';
+  return u;
+}
+
+function netrunnerDefaultSsid() {
+  const n = (state.netrunner || {}).device_name || 'ASCENT';
+  return String(n).replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 32);
+}
+
+function netrunnerWifiPanel(d) {
+  const w = d.wifi || {}, p = d.persistence || {}, tools = d.tools || {},
+    cm = d.client_mode || {}, hw = d.hardware || {};
+  const mode = w.mode, isAp = mode === 'AP', isClient = mode === 'CLIENT';
+  const busy = !!state.netrunnerBusy;
+
+  if (hw.wifi === 'ABSENT') {
+    return panel('VRX WI-FI', kv('Wi-Fi', val('NOT OBSERVED', 'muted'), false)
+      + notice((d.blocker && d.blocker.reason) || ''));
+  }
+
+  const seg = (a, b2) => `<div class="segmented">${a}${b2}</div>`;
+  const btn = (id, label, active, dis) => `<button id="${id}" class="${active ? 'active' : ''}"${dis ? ' disabled' : ''}>${label}</button>`;
+
+  let b = notice('Wi-Fi is separate from USB, which is never affected. Reverts on power-cycle unless “Keep after reboot” is on.');
+  b += kv('Netrunner controls', d.control_version || 'Not established', false);
+  if (p.persistent) {
+    b += kv('Receiver startup version', p.startup_installed_version || 'Different or not established', false);
+    if (p.startup_matches_shipped !== true) b += '<p>Receiver Wi-Fi startup needs an update. Saved network settings will be retained.</p><button class="secondary" id="nrStartupUpdate"' + (busy ? ' disabled' : '') + '>UPDATE NETRUNNER STARTUP</button>';
+    b += '<button class="secondary" id="nrStartupApply"' + (busy ? ' disabled' : '') + '>APPLY SAVED WI-FI POLICY</button>';
+  }
+  if (state.nrStartupResult) b += notice(state.nrStartupResult);
+
+  if (isAp) {
+    b += kv('Network', w.ssid || '—', false) + kv('Address', w.address || '—', false)
+      + kv('Channel', w.channel != null ? String(w.channel) : '—', false)
+      + kv('Channel width', w.width_mhz ? `${w.width_mhz} MHz` : 'Not reported', false)
+      + kv('Clients', (w.clients == null) ? val('NOT READABLE', 'muted') : String(w.clients), false);
+  } else if (isClient) {
+    b += kv('Network', w.ssid || '—', false) + kv('State', w.wpa_state || '—', false)
+      + kv('Address', w.address || '—', false)
+      + (w.note ? `<p class="muted">${esc(w.note)}</p>` : '');
+  } else {
+    b += kv('Status', val('OFF — factory default', 'muted'), false);
+  }
+
+  if (d.mode_change_available) {
+    const u = nrUi(w);
+    const clientSelected = u.mode === 'CLIENT' && cm.available;
+    const radioOn = isAp || isClient || u.radio === 'on';
+    const sub = inner => `<div style="border-left:2px solid var(--line);padding:4px 0 4px 12px;margin:6px 0">${inner}</div>`;
+    b += kvControl('Wi-Fi radio', seg(btn('nrRadioOff', 'OFF', !radioOn, busy), btn('nrRadioOn', 'ON', radioOn, busy)));
+    b += kvControl('Mode', seg(btn('nrModeApT', 'ACCESS POINT', !clientSelected, busy), btn('nrModeClientT', 'CLIENT', clientSelected, busy || !cm.available)));
+    if (!cm.available && cm.reason) b += `<p class="muted">${esc(cm.reason)}</p>`;
+
+    if (!clientSelected) {
+      const a = state.nrAsk || {};
+      let s = kvControl('Network name', `<input class="text-input" id="nrSsid" maxlength="32" spellcheck="false" value="${esc(a.ssid || (isAp && w.ssid) || netrunnerDefaultSsid())}">`)
+        + kvControl('Password', `<input class="text-input" id="nrPsk" maxlength="63" spellcheck="false" placeholder="8 to 63 characters" value="${esc(a.passphrase || '')}">`)
+        + kvControl('Channel', `<select class="text-input" id="nrChan"${d.ap_channels?.observed ? '' : ' disabled'}>`
+          + (d.ap_channels?.observed ? '' : '<option value="">Read receiver channels first</option>')
+          + (d.ap_channels?.channels || []).map(c => `<option value="${c}"${Number(a.channel || (isAp && w.channel) || 6) === c ? ' selected' : ''}>${c}</option>`).join('')
+          + `</select>`);
+      if (!d.ap_channels?.observed) s += '<p class="muted">' + esc(d.ap_channels?.reason || 'Turn the radio on to read available AP channels.') + '</p><button class="secondary" id="nrReadChannels">READ AVAILABLE CHANNELS</button>';
+      if (advancedOn()) {
+        const net = d.ap_net || {};
+        s += notice('Change these only if 192.168.0.x collides with a network you’re on — the defaults are safest.', 'warn')
+          + kvControl('AP address', `<input class="text-input" id="nrApAddr" spellcheck="false" value="${esc(a.ap_address || net.address || '192.168.0.1')}">`)
+          + kvControl('Subnet mask', `<input class="text-input" id="nrApMask" spellcheck="false" value="${esc(a.netmask || net.netmask || '255.255.255.0')}">`)
+          + kvControl('DHCP start', `<input class="text-input" id="nrDhcpStart" spellcheck="false" value="${esc(a.dhcp_start || net.dhcp_start || '192.168.0.20')}">`)
+          + kvControl('DHCP end', `<input class="text-input" id="nrDhcpEnd" spellcheck="false" value="${esc(a.dhcp_end || net.dhcp_end || '192.168.0.254')}">`);
+      }
+      (d.ap_warnings || []).forEach(wn => { s += notice(wn); });
+      if (state.nrAskError) s += notice(esc(state.nrAskError), 'error');
+      s += `<div class="toolbar"><button class="action" id="nrGo"${busy || !d.ap_channels?.channels?.length ? ' disabled' : ''}>${busy ? 'WORKING…' : (isAp ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT')}</button></div>`;
+      b += sub(s);
+    } else {
+      const j = state.nrJoin || {};
+      let s = `<div class="toolbar"><button class="secondary" id="nrScan"${busy ? ' disabled' : ''}>SCAN FOR NETWORKS</button><span class="muted">pick one below, or type it in</span></div>`;
+      if (Array.isArray(state.nrScan))
+        s += state.nrScan.length ? nrScanTable(state.nrScan) : notice(state.nrScanNote || 'Nothing was heard.', 'warn');
+      s += kvControl('Network name', `<input class="text-input" id="nrJoinSsid" maxlength="32" spellcheck="false" placeholder="SSID" value="${esc(j.ssid || '')}">`)
+        + kvControl('Password', `<input class="text-input" id="nrJoinPsk" maxlength="63" spellcheck="false" placeholder="leave empty for an open network" value="${esc(j.passphrase || '')}">`)
+        + kvControl('IP address', `<select class="text-input" id="nrJoinAddr"><option value="DHCP"${u.addressing !== 'STATIC' ? ' selected' : ''}>AUTOMATIC (DHCP)</option><option value="STATIC"${u.addressing === 'STATIC' ? ' selected' : ''}>FIXED (SET BY ME)</option></select>`);
+      if (u.addressing === 'STATIC') {
+        s += kvControl('IP address', `<input class="text-input" id="nrJoinIp" spellcheck="false" value="${esc(j.address || '')}">`)
+          + kvControl('Netmask', `<input class="text-input" id="nrJoinMask" spellcheck="false" value="${esc(j.netmask || '255.255.255.0')}">`)
+          + kvControl('Gateway', `<input class="text-input" id="nrJoinGw" spellcheck="false" placeholder="optional" value="${esc(j.gateway || '')}">`);
+      }
+      if (state.nrJoinError) s += notice(esc(state.nrJoinError), 'error');
+      s += `<div class="toolbar"><button class="action" id="nrJoinGo"${busy ? ' disabled' : ''}>${busy ? 'WORKING…' : 'CONNECT'}</button></div>`;
+      b += sub(s);
+    }
+
+    if (radioOn) {
+      b += kvControl('Keep after reboot', seg(btn('nrBootOff', 'OFF', !p.persistent, busy), btn('nrBootOn', 'ON', !!p.persistent, busy)));
+    }
+  } else {
+    b += notice((d.blocker && d.blocker.reason) || d.banner_detail || '');
+  }
+
+  b += `<div class="toolbar"><button class="secondary" id="nrReset"${busy ? ' disabled' : ''}>RESET TO FACTORY DEFAULT</button></div>`;
+  if (state.nrConfirmReset)
+    b += notice('This turns Wi-Fi off and removes the power-on setting, returning the VRX to factory default (radio off). Press RESET TO FACTORY DEFAULT again to confirm.', 'warn');
+
+  b += kv('Netrunner PC controls', d.control_version || 'Version not reported', false)
+    + kv('Receiver client tools', `${tools.version_state === 'CURRENT' ? 'Verified files' : tools.version_state === 'UPDATE_REQUIRED' ? 'Different or partial build' : 'Not verified'} · expected ${d.bundled_tools_version || 'version not reported'}${tools.version ? ' · reported ' + tools.version : ''}`, false);
+  if (!cm.available || tools.version_state === 'UPDATE_REQUIRED') {
+    const names = Object.keys(tools.files || {});
+    const missing = (cm.missing && cm.missing.length) ? cm.missing : names.filter(f => !(tools.files || {})[f]);
+    const mismatched = tools.mismatched || [];
+    b += notice(
+      cm.available ? 'Update tools to read channels.'
+        : mismatched.length ? 'The wpa_supplicant on this VRX is not the build this version ships (' + esc(mismatched.join(', ')) + '). Install it again to replace it.'
+          : missing.length && missing.length < names.length ? 'Only part of the client software is on this VRX (' + esc(missing.join(', ')) + ' missing). Install it again.'
+            : 'Client mode needs wpa_supplicant, which stock firmware does not carry.',
+      mismatched.length ? 'warn' : '')
+      + `<div class="toolbar"><button class="secondary" id="nrToolsInstall">${cm.available ? 'UPDATE NETRUNNER SOFTWARE' : 'INSTALL NETRUNNER SOFTWARE'}</button></div>`;
+    if (advancedOn() && names.length) {
+      b += `<table><thead><tr><th>FILE</th><th>ON THE RECEIVER</th></tr></thead><tbody>`
+        + names.map(f => `<tr><td class="row-name">${esc(f)}</td><td>${!(tools.files || {})[f] ? valText(val('ABSENT', 'bad'))
+          : mismatched.includes(f) ? valText(val('DIFFERENT BUILD', 'warnc')) : valText(val('MATCHES', 'good'))}`
+          + `${(tools.files || {})[f] ? ` <code class="muted">${esc(String((tools.files || {})[f]).slice(0, 16))}</code>` : ''}</td></tr>`).join('')
+        + `</tbody></table>`;
+    }
+  }
+
+  if (advancedOn() && d.mode_change_available) {
+    const fwd = d.ip_forward;
+    b += kvControl('Routing', fwd === null || fwd === undefined ? '<span class="muted">NOT READ</span>'
+      : seg(btn('nrFwdOff', 'OFF', fwd === false, busy), btn('nrFwdOn', 'ON', fwd === true, busy)));
+    const paths = d.cot_paths;
+    if (paths && paths.summary) b += kv('CoT path', paths.summary, false);
+    if (state.nrFwdError) b += notice(safeErr(state.nrFwdError), 'error');
+  }
+
+  if (state.netrunnerBusy) b += notice(esc(state.netrunnerBusy));
+  if (state.netrunnerSteps && state.netrunnerSteps.length) {
+    b += `<table><thead><tr><th>STEP</th><th></th></tr></thead><tbody>`
+      + state.netrunnerSteps.map(x => `<tr><td>${esc(x.describe || x.step)}</td><td>${x.ok ? valText(val('OK', 'good')) : valText(val(x.detail || 'FAILED', 'bad'))}</td></tr>`).join('')
+      + `</tbody></table>`;
+  }
+  if (p.vendor_wifi_line_active) {
+    b += notice('The VRX’s own Wi-Fi start-up is switched on as well. That runs the manufacturer’s access point with the password published in the firmware. Ascent Control did not do this and will not change that file.', 'warn');
+  }
+  if (state.netrunnerError) b += notice(esc(state.netrunnerError), 'error');
+  return panel('VRX WI-FI', b);
+}
+
+/* --- boot (keep-after-reboot) modal --------------------------------------- */
+function netrunnerBootModal() {
+  if (!state.nrBoot) return '';
+  const j = state.nrBoot;
+  let b = `<p>The receiver will set this up again every time it is switched on. It adds one start-up file and changes no manufacturer file, so removing it later puts the receiver back exactly as it was.</p>`
+    + kvControl('Network name', `<input class="text-input" id="nrBootSsid" maxlength="32" spellcheck="false" value="${esc(j.ssid || '')}">`)
+    + kvControl('Passphrase', `<input class="text-input" id="nrBootPsk" maxlength="63" spellcheck="false" placeholder="leave empty for an open network" value="${esc(j.passphrase || '')}">`);
+  if (state.nrBootError) b += notice(esc(state.nrBootError), 'error');
+  b += `<div class="toolbar"><button class="action" id="nrBootGo"${state.netrunnerBusy ? ' disabled' : ''}>${state.netrunnerBusy ? 'WORKING…' : 'SAVE IT'}</button><button class="secondary" id="nrBootCancel">CANCEL</button></div>`;
+  return `<div class="modal" id="nrBootModal"><div class="modal-card"><div class="panel-title">START AT POWER-ON</div><div class="modal-body">${b}</div></div></div>`;
+}
+
+/* --- commit actions ------------------------------------------------------- */
+function netrunnerSimple(route, busy, opts) {
+  opts = opts || {};
+  if (opts.reload !== false) invalidateNetrunnerRead();
+  state.netrunnerBusy = busy; state.netrunnerError = null; state.netrunnerSteps = null; render();
+  post(route).then(({ data: j }) => {
+    state.netrunnerBusy = null;
+    state.netrunnerSteps = j.steps || null;
+    state.netrunnerError = j.ok ? null : (j.message || j.error || 'It did not work.');
+    if (Array.isArray(j.networks)) { state.nrScan = j.networks; state.nrScanNote = j.note || null; }
+    if (opts.reload !== false) state.netrunner = null;
+    render();
+  }).catch(e => { state.netrunnerBusy = null; state.netrunnerError = String(e); render(); });
+}
+
+function netrunnerEnable() {
+  const g = id => ($('#' + id) || {}).value || '';
+  const ssid = g('nrSsid'), psk = g('nrPsk'), chan = g('nrChan');
+  const body = { ssid, passphrase: psk };
+  if (chan) body.channel = Number(chan);
+  const apAddr = g('nrApAddr'), apMask = g('nrApMask'), dStart = g('nrDhcpStart'), dEnd = g('nrDhcpEnd');
+  if ($('#nrApAddr')) {
+    if (apAddr) body.ap_address = apAddr;
+    if (apMask) body.netmask = apMask;
+    if (dStart) body.dhcp_start = dStart;
+    if (dEnd) body.dhcp_end = dEnd;
+  }
+  state.nrAsk = { ssid, passphrase: psk, channel: chan ? Number(chan) : null, ap_address: apAddr, netmask: apMask, dhcp_start: dStart, dhcp_end: dEnd };
+  invalidateNetrunnerRead(); state.netrunnerBusy = 'Starting the access point…'; state.nrAskError = null; state.netrunnerSteps = null; render();
+  post('ap/enable', body).then(({ data: j }) => {
+    state.netrunnerBusy = null; state.netrunnerSteps = j.steps || null;
+    if (j.ok) { state.nrAsk = null; state.nrAskError = null; state.netrunnerError = null; }
+    else state.nrAskError = j.message || j.error || 'It did not start.';
+    state.netrunner = null; render();
+  }).catch(e => { state.netrunnerBusy = null; state.nrAskError = String(e); render(); });
+}
+
+function netrunnerJoin() {
+  const g = id => ($('#' + id) || {}).value || '';
+  const addressing = g('nrJoinAddr') || 'DHCP';
+  const body = { ssid: g('nrJoinSsid'), passphrase: g('nrJoinPsk') || null, addressing };
+  if (addressing === 'STATIC') body.static = { address: g('nrJoinIp'), netmask: g('nrJoinMask') || '255.255.255.0', gateway: g('nrJoinGw') || null };
+  state.nrJoin = Object.assign({}, state.nrJoin, { ssid: body.ssid, passphrase: body.passphrase, addressing });
+  invalidateNetrunnerRead(); state.netrunnerBusy = 'Joining…'; state.nrJoinError = null; state.netrunnerSteps = null; render();
+  post('client/connect', body).then(({ data: j }) => {
+    state.netrunnerBusy = null; state.netrunnerSteps = j.steps || null;
+    if (j.ok) { state.nrJoin = null; state.nrJoinError = null; }
+    else state.nrJoinError = j.message || j.error || 'It did not join.';
+    state.netrunner = null; render();
+  }).catch(e => { state.netrunnerBusy = null; state.nrJoinError = String(e); render(); });
+}
+
+function netrunnerBootSave() {
+  const g = id => ($('#' + id) || {}).value || '';
+  const j = state.nrBoot || {};
+  const body = { mode: j.mode || 'AP', ssid: g('nrBootSsid'), passphrase: g('nrBootPsk') || null, channel: j.channel || null, addressing: j.addressing || 'DHCP' };
+  state.nrBoot = Object.assign({}, j, { ssid: body.ssid, passphrase: body.passphrase });
+  invalidateNetrunnerRead(); state.netrunnerBusy = 'Saving…'; state.nrBootError = null; state.netrunnerSteps = null; render();
+  post('persist', body).then(({ data: j2 }) => {
+    state.netrunnerBusy = null; state.netrunnerSteps = j2.steps || null;
+    if (j2.ok) { state.nrBoot = null; state.nrBootError = null; }
+    else state.nrBootError = j2.message || j2.error || 'It was not saved.';
+    state.netrunner = null; render();
+  }).catch(e => { state.netrunnerBusy = null; state.nrBootError = String(e); render(); });
+}
+
+async function updateNetrunnerStartup(applyNow) {
+  if (state.netrunnerBusy) return;
+  if (!confirm('Update Netrunner startup on this receiver?\n\nSaved network credentials and the previous startup script are retained. '
+    + (applyNow ? 'Wi-Fi restarts using the SAVED boot policy; Wi-Fi clients will disconnect. USB stays available.' : 'Live Wi-Fi stays unchanged.'))) return;
+  invalidateNetrunnerRead(); state.netrunnerBusy = 'Updating Netrunner startup…'; state.netrunnerError = null; state.nrStartupResult = null; render();
+  try {
+    const { ok, data } = await post('startup/update', { confirm: true, apply_now: applyNow });
+    if (!ok || !data.ok) throw Error(data.message || data.error || 'Update did not complete.');
+    state.nrStartupResult = data.message; state.netrunner = null;
+  } catch (error) { state.netrunnerError = safeErr(error); }
+  finally { state.netrunnerBusy = null; render(); }
+}
+
+/* --- binding -------------------------------------------------------------- */
+function bindNetrunner() {
+  const nrMode = () => ((state.netrunner || {}).wifi || {}).mode;
+  const nrDraft = () => state.nrUi || (state.nrUi = {});
+
+  $('#nrRadioOff')?.addEventListener('click', () => {
+    if (state.netrunnerBusy) return;
+    const m = nrMode();
+    if (m === 'AP' || m === 'CLIENT') {
+      if (!confirm('Turn the VRX’s Wi-Fi off?\n\nThe radio is powered down. Anything joined to it is disconnected.')) return;
+      nrDraft().radio = 'off';
+      netrunnerSimple(m === 'CLIENT' ? 'client/disconnect' : 'ap/disable', 'Turning Wi-Fi off…');
+      return;
+    }
+    nrDraft().radio = 'off'; render();
+  });
+  $('#nrRadioOn')?.addEventListener('click', () => { nrDraft().radio = 'on'; netrunnerSimple('radio/prepare', 'Reading available radio channels…'); });
+  $('#nrReadChannels')?.addEventListener('click', () => netrunnerSimple('radio/prepare', 'Reading available radio channels…'));
+  $('#nrModeApT')?.addEventListener('click', () => { nrDraft().mode = 'AP'; render(); $('#nrPsk')?.focus(); });
+  $('#nrModeClientT')?.addEventListener('click', () => { nrDraft().mode = 'CLIENT'; render(); $('#nrJoinSsid')?.focus(); });
+  $('#nrReset')?.addEventListener('click', () => {
+    if (state.netrunnerBusy) return;
+    if (!state.nrConfirmReset) { state.nrConfirmReset = true; render(); return; }
+    state.nrConfirmReset = false;
+    invalidateNetrunnerRead(); state.netrunnerBusy = 'Resetting to factory default…'; state.netrunnerError = null; state.netrunnerSteps = null; render();
+    const m = nrMode();
+    post(m === 'CLIENT' ? 'client/disconnect' : 'ap/disable')
+      .then(() => post('persist/clear'))
+      .then(({ data: j }) => { state.netrunnerBusy = null; state.netrunnerSteps = j.steps || null; state.netrunnerError = j.ok ? null : (j.message || j.error || 'Reset failed.'); state.netrunner = null; render(); })
+      .catch(e => { state.netrunnerBusy = null; state.netrunnerError = String(e); render(); });
+  });
+  $('#nrBootOn')?.addEventListener('click', () => {
+    const w = ((state.netrunner || {}).wifi) || {};
+    state.nrBoot = { mode: w.mode === 'CLIENT' ? 'CLIENT' : 'AP', ssid: w.ssid || '', passphrase: '', channel: w.channel || null, addressing: 'DHCP' };
+    state.nrBootError = null; render(); $('#nrBootPsk')?.focus();
+  });
+  $('#nrBootOff')?.addEventListener('click', () => {
+    if (!((state.netrunner || {}).persistence || {}).persistent) return;
+    netrunnerSimple('persist/clear', 'Clearing the start-up files…');
+  });
+  $('#nrGo')?.addEventListener('click', () => netrunnerEnable());
+  $('#nrJoinGo')?.addEventListener('click', () => netrunnerJoin());
+  $('#nrJoinAddr')?.addEventListener('change', e => {
+    state.nrJoin = Object.assign({}, state.nrJoin, { ssid: ($('#nrJoinSsid') || {}).value || '', passphrase: ($('#nrJoinPsk') || {}).value || '' });
+    (state.nrUi || (state.nrUi = {})).addressing = e.target.value; render();
+  });
+  $('#nrBootGo')?.addEventListener('click', () => netrunnerBootSave());
+  $('#nrBootCancel')?.addEventListener('click', () => { if (state.netrunnerBusy) return; state.nrBoot = null; state.nrBootError = null; render(); });
+
+  const fwd = on => {
+    if (state.netrunnerBusy) return;
+    invalidateNetrunnerRead(); state.netrunnerBusy = 'ip-forward'; render();
+    post('ip-forward/' + (on ? 'enable' : 'disable')).then(({ data: j }) => {
+      state.netrunnerBusy = null; state.nrFwdError = j.ok ? null : (j.message || j.error || null); state.netrunner = null; render();
+    }).catch(e => { state.netrunnerBusy = null; state.nrFwdError = String(e); render(); });
+  };
+  $('#nrFwdOn')?.addEventListener('click', () => fwd(true));
+  $('#nrFwdOff')?.addEventListener('click', () => fwd(false));
+  $('#nrScan')?.addEventListener('click', () => netrunnerSimple('scan', 'Listening…', { reload: false }));
+  $('#nrToolsInstall')?.addEventListener('click', () => netrunnerSimple('tools/install', 'Installing Netrunner software…'));
+  (document.querySelectorAll('[data-nr-join]') || []).forEach(btn => {
+    btn.onclick = () => {
+      state.nrJoin = Object.assign({}, state.nrJoin, { ssid: btn.dataset.nrJoin, open: btn.dataset.nrSecured === '0' });
+      const u = state.nrUi || (state.nrUi = {}); u.radio = 'on'; u.mode = 'CLIENT';
+      state.nrJoinError = null; render(); $('#nrJoinPsk')?.focus();
+    };
+  });
+  $('#nrStartupUpdate')?.addEventListener('click', () => updateNetrunnerStartup(false));
+  $('#nrStartupApply')?.addEventListener('click', () => updateNetrunnerStartup(true));
+
+  $('#nrHandoffSave')?.addEventListener('click', async () => {
+    const body = { enabled: !!$('#nrHandoffEnabled')?.checked, usb_timeout_seconds: Number($('#nrHandoffTimeout')?.value), wifi_mode: $('#nrHandoffMode')?.value };
+    state.nrHandoffBusy = true; state.nrHandoffResult = null; render();
+    try {
+      const { ok, data } = await post('usb-handoff', body);
+      const good = !!(ok && data?.ok);
+      if (good && state.netrunner) state.netrunner.usb_handoff = data;
+      state.nrHandoffResult = { ok: good, text: good ? 'Saved on this PC. Receiver unchanged.' : (data?.message || 'Draft save was not confirmed.') };
+    } catch (e) { state.nrHandoffResult = { ok: false, text: 'Draft save was not confirmed. ' + safeErr(e) }; }
+    finally { state.nrHandoffBusy = false; render(); }
+  });
+}
+
+/* --- render + lifecycle --------------------------------------------------- */
+function render() {
+  $('#content').innerHTML = netrunnerPanel() + netrunnerBootModal();
+  bindNetrunner();
+}
+
+const viewTheme = $('#view-theme');
+viewTheme?.addEventListener('change', () => {
+  document.documentElement.dataset.theme = viewTheme.value === 'day' ? 'day' : '';
+});
+$('#advanced')?.addEventListener('change', () => render());
+
+render();
+reloadNetrunner();
+setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot) reloadNetrunner(); }, 15000);

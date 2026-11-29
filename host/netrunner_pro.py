@@ -1,4 +1,4 @@
-"""Exact Pro18.21.10 radio executor inputs; admission remains with the authenticated host.
+"""Exact Pro18.21.10 radio executor inputs; admission remains in netrunner.
 
 Shared MAX access architecture does not select the radio GPIO or driver.
 Bench provenance is recorded separately from integrated AC qualification.
@@ -60,7 +60,7 @@ def ap_configuration(conf):
     rows=conf.splitlines()
     channel=int(next(x.split('=',1)[1] for x in rows if x.startswith('channel=')))
     if not 1<=channel<=13:
-        from .network_validation import NetrunnerError
+        from netrunner import NetrunnerError
         raise NetrunnerError('CHANNEL_NOT_AVAILABLE','This Pro radio requires an available 2.4 GHz channel.')
     rows=[x for x in rows if not x.startswith('ht_capab=')]
     rows.append('ht_capab=[SHORT-GI-20]')

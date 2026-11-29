@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+/public-sdk/
+/build/
+# Receiver Wi-Fi bundle: hash-pinned, built from receiver/, never committed.
+/host/device_tools/

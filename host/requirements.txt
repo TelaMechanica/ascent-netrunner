@@ -1,0 +1,8 @@
+# The standalone Netrunner host is stdlib-only.
+#
+# The vendored engine (netrunner*.py), the host adapter (netrunner_host.py) and
+# the loopback server (widget_server.py) import nothing outside the Python
+# standard library. The receiver is reached with the system `ssh` client, so
+# there is no Python SSH dependency to pin. This file is intentionally empty of
+# third-party packages; it exists so the host-checks workflow has a stable
+# install step, matching the Tracker widget's layout.
