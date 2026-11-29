@@ -310,3 +310,21 @@ def test_startup_removal_failure_is_not_hidden_by_success_marker():
         result=subprocess.run(['sh','-c','rm(){ return 1; }; sync(){ echo UNEXPECTED_SYNC; }; '+step['command']],capture_output=True,text=True,timeout=3)
         assert result.returncode!=0
         assert 'persisted=no'not in result.stdout and 'UNEXPECTED_SYNC'not in result.stdout
+
+
+def test_tool_removal_retains_unverified_startup_hook(tmp_path, monkeypatch):
+    import hashlib
+
+    hook = tmp_path / "S99znetrunner"
+    monkeypatch.setattr(P, "BOOT_SCRIPT", str(hook))
+    approved = b"fixture supplied by the widget"
+    command = P.remove_steps(retain_settings=True,
+                             expected_script_digest=hashlib.sha256(approved).hexdigest())[0]["command"]
+    hook.write_bytes(b"modified fixture")
+    run = subprocess.run(["sh", "-c", command], capture_output=True, timeout=5)
+    assert run.returncode != 0
+    assert hook.read_bytes() == b"modified fixture"
+    hook.write_bytes(approved)
+    run = subprocess.run(["sh", "-c", command], capture_output=True, timeout=5)
+    assert run.returncode == 0
+    assert not hook.exists()

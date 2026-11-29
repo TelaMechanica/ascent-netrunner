@@ -282,15 +282,22 @@ def install_steps(boot_conf: str, *,device_name=None,firmware=None,channel_diges
     ]
 
 
-def remove_steps(*, retain_settings=False) -> list:
+def remove_steps(*, retain_settings=False, expected_script_digest=None) -> list:
     """Stop it starting at boot, and leave the receiver as it shipped.
 
     The binaries are deliberately NOT removed here -- see the module docstring.
     """
+    guard = ''
+    if expected_script_digest is not None:
+        if not isinstance(expected_script_digest, str) or not re.fullmatch(r'[0-9a-f]{64}', expected_script_digest):
+            raise ValueError('Invalid startup script digest')
+        guard = (f'test ! -L {BOOT_SCRIPT} && '
+                 f'{{ [ ! -e {BOOT_SCRIPT} ] || {{ [ -f {BOOT_SCRIPT} ] && '
+                 f"[ \"$(sha256sum {BOOT_SCRIPT} | cut -d ' ' -f1)\" = {expected_script_digest} ]; }}; }} && ")
     steps = [
         {"step": "REMOVE_BOOT_SCRIPT",
          "describe": "Disable automatic network startup",
-         "command": f"rm -f {BOOT_SCRIPT} && test ! -e {BOOT_SCRIPT} && sync"},
+         "command": f"{guard}rm -f {BOOT_SCRIPT} && test ! -e {BOOT_SCRIPT} && test ! -L {BOOT_SCRIPT} && sync"},
     ]
     if not retain_settings:
         steps.append({"step": "REMOVE_BOOT_CONF",

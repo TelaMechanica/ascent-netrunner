@@ -26,6 +26,7 @@ payload. The USB/Wi-Fi start-up DRAFT is saved host-side by ``local_settings``.
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import secrets
 from pathlib import Path
@@ -380,10 +381,12 @@ class NetrunnerHost:
         return {"ok": bool(observed.get("installed")), "tools": observed}
 
     def tools_remove(self, _body=None) -> dict:
+        startup = netrunner_persist.build_boot_script(**self._startup_args())
+        startup_digest = hashlib.sha256(startup.encode()).hexdigest()
         return self.apply_steps([
             {"step": "CHECK_NETWORK_STOPPED", "describe": "Check NetRunner Wi-Fi is stopped",
              "command": netrunner.tools_remove_preflight()},
-            *netrunner_persist.remove_steps(retain_settings=True),
+            *netrunner_persist.remove_steps(retain_settings=True, expected_script_digest=startup_digest),
             {"step": "TOOLS_REMOVE", "describe": "Remove NetRunner client software",
              "command": netrunner.tools_remove_command(),
              "expected_output": f"{netrunner.OK_NR} removed=yes"},
