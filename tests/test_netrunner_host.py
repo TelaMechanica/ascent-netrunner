@@ -108,7 +108,7 @@ def test_tools_remove_leaves_boot_hook_alone_if_client_is_running():
     transport.run = run
     result = host.tools_remove()
     assert not result["ok"]
-    assert result["failed_step"] == "CHECK_CLIENT_STOPPED"
+    assert result["failed_step"] == "CHECK_NETWORK_STOPPED"
     assert transport.commands == [netrunner.tools_remove_preflight()]
 
 

@@ -73,7 +73,7 @@ NetRunner can separately create `boot.conf`, `wpa.conf`, startup backups,
 and the `/etc/init.d/S99znetrunner` hook. Its live AP and client modes also
 create temporary files. The existing standalone tool-removal route removes
 the executable files and startup hook and preserves saved Wi-Fi settings.
-It checks that NetRunner’s own supplicant is stopped before changing the receiver, and
+It checks that NetRunner’s own Wi-Fi processes are stopped before changing the receiver, and
 requires readback of the absence of the executables.
 
 Full Widget Manager **Unload** still needs an ownership check for the

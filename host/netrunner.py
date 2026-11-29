@@ -1358,12 +1358,17 @@ def tools_remove_preflight() -> str:
     return (f"command -v pidof >/dev/null && test ! -L {TOOLS_DIR} && "
             f'{{ [ ! -e {parent} ] || [ "$(readlink -f {parent})" = {parent} ]; }} && '
             f'{{ [ ! -e {TOOLS_DIR} ] || [ -d {TOOLS_DIR} ]; }} && '
-            '{ nr_pids=$(pidof wpa_supplicant) || test "$?" -eq 1 || exit 1; '
+            '{ nr_pids=$(pidof wpa_supplicant hostapd udhcpd) || test "$?" -eq 1 || exit 1; '
             'for nr_pid in $nr_pids; do '
             'case "$nr_pid" in *[!0-9]*) exit 1;; esac; '
             'nr_exe=$(readlink "/proc/$nr_pid/exe") || '
             '{ [ ! -d "/proc/$nr_pid" ] && continue; exit 1; }; '
             f"case \"$nr_exe\" in {SUPPLICANT}|'{SUPPLICANT} (deleted)') exit 1;; esac; "
+            'case "$nr_exe" in */hostapd|*/udhcpd) '
+            'if [ ! -r "/proc/$nr_pid/cmdline" ]; then '
+            '[ ! -d "/proc/$nr_pid" ] && continue; exit 1; fi; '
+            f'if tr "\\000" "\\n" < "/proc/$nr_pid/cmdline" | '
+            f'grep -Fxq -e {AP_CONF} -e /tmp/ascent_udhcpd.conf; then exit 1; fi;; esac; '
             'done; }')
 
 

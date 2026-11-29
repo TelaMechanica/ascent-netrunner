@@ -208,17 +208,24 @@ def test_tool_removal_checks_process_executable_without_touching_vendor_processe
     monkeypatch.setattr(N, "SUPPLICANT", supplicant)
     prefix = (
         'pidof() { echo 123; }; '
-        'readlink() { if [ "$1" = "/proc/123/exe" ]; then echo "$FIXTURE_EXE"; '
+        'readlink() { if [ "$1" = "$FIXTURE_PROC/123/exe" ]; then echo "$FIXTURE_EXE"; '
         'else command readlink "$@"; fi; }; '
     )
-    for executable, expected in [
-        ("/fixture/vendor/wpa_supplicant", 0),
-        (supplicant, 1),
-        (supplicant + " (deleted)", 1),
+    process = tmp_path / "proc" / "123"
+    process.mkdir(parents=True)
+    command = (prefix + N.tools_remove_preflight()).replace("/proc/", str(process.parent) + "/")
+    for executable, args, expected in [
+        ("/fixture/vendor/wpa_supplicant", [], 0),
+        (supplicant, [], 1),
+        (supplicant + " (deleted)", [], 1),
+        ("/fixture/vendor/hostapd", ["/fixture/vendor/hostapd.conf"], 0),
+        ("/fixture/vendor/hostapd", [N.AP_CONF], 1),
+        ("/fixture/vendor/udhcpd", ["/tmp/ascent_udhcpd.conf"], 1),
     ]:
+        (process / "cmdline").write_bytes(b"\0".join(value.encode() for value in [executable, *args]) + b"\0")
         result = subprocess.run(
-            ["sh", "-c", prefix + N.tools_remove_preflight()],
-            env={"FIXTURE_EXE": executable}, capture_output=True, timeout=5,
+            ["sh", "-c", command],
+            env={"FIXTURE_EXE": executable, "FIXTURE_PROC": str(process.parent)}, capture_output=True, timeout=5,
         )
         assert result.returncode == expected
 

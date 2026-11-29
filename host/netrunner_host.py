@@ -381,7 +381,7 @@ class NetrunnerHost:
 
     def tools_remove(self, _body=None) -> dict:
         return self.apply_steps([
-            {"step": "CHECK_CLIENT_STOPPED", "describe": "Check the Wi-Fi client is stopped",
+            {"step": "CHECK_NETWORK_STOPPED", "describe": "Check NetRunner Wi-Fi is stopped",
              "command": netrunner.tools_remove_preflight()},
             *netrunner_persist.remove_steps(retain_settings=True),
             {"step": "TOOLS_REMOVE", "describe": "Remove NetRunner client software",
