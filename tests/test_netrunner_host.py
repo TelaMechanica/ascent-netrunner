@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "host"))
 
+import netrunner  # noqa: E402
 import netrunner_host  # noqa: E402
 import netrunner_observation as obs  # noqa: E402
 import widget_versions  # noqa: E402
@@ -92,3 +93,31 @@ def test_an_empty_compound_read_fails_closed():
     doc = host.document()
     assert doc["reachable"] is False
     assert doc["reason"]
+
+
+def test_tools_remove_leaves_boot_hook_alone_if_client_is_running():
+    host, transport = _host(lambda _: "")
+    original_run = transport.run
+
+    def run(command, timeout=30):
+        result = original_run(command, timeout)
+        if command == netrunner.tools_remove_preflight():
+            result["rc"] = 1
+        return result
+
+    transport.run = run
+    result = host.tools_remove()
+    assert not result["ok"]
+    assert result["failed_step"] == "CHECK_CLIENT_STOPPED"
+    assert transport.commands == [netrunner.tools_remove_preflight()]
+
+
+def test_tools_remove_requires_the_removal_receipt():
+    host, transport = _host(lambda _: "")
+    result = host.tools_remove()
+    assert not result["ok"]
+    assert result["failed_step"] == "TOOLS_REMOVE"
+    assert len(transport.commands) == 3
+    host, _ = _host(lambda command: f"{netrunner.OK_NR} removed=yes"
+                    if command == netrunner.tools_remove_command() else "")
+    assert host.tools_remove()["ok"]

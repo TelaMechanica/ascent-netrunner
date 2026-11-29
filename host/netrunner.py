@@ -1353,11 +1353,16 @@ else
 fi"""
 
 
+def tools_remove_preflight() -> str:
+    return "command -v pidof >/dev/null && ! pidof wpa_supplicant >/dev/null"
+
+
 def tools_remove_command() -> str:
     """Uninstall executable tools while retaining saved network configuration."""
-    return (f"set -e; command -v pidof >/dev/null; ! pidof wpa_supplicant >/dev/null; "
-            f"rm -f {' '.join(TOOLS_DIR+'/'+name for name in SHIPPED_TOOLS)}; "
-            f"echo {OK_NR} removed=yes")
+    paths = [f"{TOOLS_DIR}/{name}" for name in SHIPPED_TOOLS]
+    checks = " && ".join(f"test ! -e {path} && test ! -L {path}" for path in paths)
+    return (f"{tools_remove_preflight()} && test ! -L {TOOLS_DIR} && "
+            f"rm -f {' '.join(paths)} && {checks} && sync && echo {OK_NR} removed=yes")
 
 
 def derive_psk(ssid: str, passphrase: str) -> str:

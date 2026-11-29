@@ -239,8 +239,14 @@ class NetrunnerHost:
                              "ok": False, "detail": _sanitize(str(e))})
                 return {"ok": False, "error": "%s_FAILED" % label,
                         "failed_step": st["step"], "steps": done}
+            output = (r.get("stdout") or "").strip()
+            verified = r.get("rc") == 0 and (
+                "expected_output" not in st or output == st["expected_output"])
             done.append({"step": st["step"], "describe": st["describe"],
-                         "ok": True, "detail": (r.get("stdout") or "").strip()[:200]})
+                         "ok": verified, "detail": output[:200]})
+            if not verified:
+                return {"ok": False, "error": "%s_FAILED" % label,
+                        "failed_step": st["step"], "steps": done}
         return {"ok": True, "steps": done}
 
     # -- actions ----------------------------------------------------------- #
@@ -374,10 +380,14 @@ class NetrunnerHost:
         return {"ok": bool(observed.get("installed")), "tools": observed}
 
     def tools_remove(self, _body=None) -> dict:
-        self.apply_steps(netrunner_persist.remove_steps(retain_settings=True), "PERSIST_CLEAR")
-        return self.apply_steps(
-            [{"step": "TOOLS_REMOVE", "describe": "Remove Netrunner client software",
-              "command": netrunner.tools_remove_command()}], "TOOLS_REMOVE")
+        return self.apply_steps([
+            {"step": "CHECK_CLIENT_STOPPED", "describe": "Check the Wi-Fi client is stopped",
+             "command": netrunner.tools_remove_preflight()},
+            *netrunner_persist.remove_steps(retain_settings=True),
+            {"step": "TOOLS_REMOVE", "describe": "Remove NetRunner client software",
+             "command": netrunner.tools_remove_command(),
+             "expected_output": f"{netrunner.OK_NR} removed=yes"},
+        ], "TOOLS_REMOVE")
 
     def startup_update(self, body: dict | None = None) -> dict:
         want = shipped_digests()
