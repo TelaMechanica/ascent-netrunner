@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrClientLinkResult: null, nrClientJoin: null,
+  nrEmbeddedAp: null, nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -186,12 +186,30 @@ function netrunnerPanel() {
         <button id="nrClientJoinGo" class="action" type="button"${disabled}>JOIN NETWORK</button>
       </form>`;
     }
+    const apChannels = Array.isArray(d.embedded_ap_channels)
+      ? d.embedded_ap_channels.filter(channel => Number.isInteger(channel) && channel > 0 && channel <= 165) : [];
+    if (apChannels.length) {
+      const draft = state.nrEmbeddedAp || {ssid: d.observed_wifi_mode === 'AP' ? wifi.ssid || '' : '',
+                                           channel: apChannels.includes(wifi.channel) ? wifi.channel : apChannels[0]};
+      const disabled = state.netrunnerBusy ? ' disabled' : '';
+      details += `<form id="nrEmbeddedApForm">
+        <label>Network name <input id="nrEmbeddedApSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
+        <label>WPA2 passphrase <input id="nrEmbeddedApPassword" class="text-input" type="password"
+          autocomplete="off" minlength="8" maxlength="63" required${disabled}></label>
+        <label>Channel <select id="nrEmbeddedApChannel" class="text-input"${disabled}>
+          ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
+        </select></label>
+        <button id="nrEmbeddedApGo" class="action" type="button"${disabled}>
+          ${d.observed_wifi_mode === 'AP' ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT'}
+        </button>
+      </form>`;
+    }
     if (state.nrClientLinkResult) {
       const result = state.nrClientLinkResult;
       details += notice(result.text, result.ok ? '' : 'error');
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
-      + (d.client_join_available ? '' : notice('Wi-Fi configuration is unavailable in this view.')))
+      + ((d.client_join_available || apChannels.length) ? '' : notice('Wi-Fi configuration is unavailable in this view.')))
       + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
@@ -632,6 +650,36 @@ function bindNetrunner() {
       }
     });
   }
+  const apForm = $('#nrEmbeddedApForm');
+  if (apForm) {
+    const ssid = $('#nrEmbeddedApSsid'), channel = $('#nrEmbeddedApChannel');
+    const password = $('#nrEmbeddedApPassword');
+    const remember = () => { state.nrEmbeddedAp = {ssid: ssid.value, channel: Number(channel.value)}; };
+    apForm.addEventListener('input', remember);
+    apForm.addEventListener('submit', event => event.preventDefault());
+    $('#nrEmbeddedApGo').addEventListener('click', async () => {
+      if (state.netrunnerBusy || !apForm.reportValidity()) return;
+      remember();
+      const request = {...state.nrEmbeddedAp, passphrase: password.value};
+      password.value = '';
+      state.netrunnerBusy = 'Starting the access point…';
+      state.nrClientLinkResult = null;
+      render();
+      try {
+        const {ok, data} = await post('ap/configure-session', request);
+        const active = ok && data.ok === true && data.state === 'AP';
+        state.nrClientLinkResult = {ok: active, text: active ? 'Access point active.'
+          : data.message || 'Could not confirm the access point started. Refresh Network to check.'};
+      } catch {
+        state.nrClientLinkResult = {ok: false, text: 'Could not confirm the access point started. Refresh Network to check.'};
+      } finally {
+        request.passphrase = '';
+        state.netrunnerBusy = null;
+        reloadNetrunner();
+        render();
+      }
+    });
+  }
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
     reloadNetrunner();
@@ -732,4 +780,5 @@ $('#advanced')?.addEventListener('change', () => render());
 
 render();
 setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
-    && !$('#nrClientJoinPassword')?.value) reloadNetrunner(); }, 15000);
+    && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
+    && !$('#nrEmbeddedApPassword')?.value) reloadNetrunner(); }, 15000);
