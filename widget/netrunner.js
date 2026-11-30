@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrClientLinkResult: null,
+  nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -155,12 +155,28 @@ function netrunnerPanel() {
     if (d.client_reconnect_available) {
       details += `<div class="toolbar"><button class="secondary" id="nrReconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>RECONNECT WI-FI CLIENT</button></div>`;
     }
+    if (d.client_join_available) {
+      const draft = state.nrClientJoin || {ssid: '', security: 'wpa2', hidden: false};
+      const disabled = state.netrunnerBusy ? ' disabled' : '';
+      details += `<form id="nrClientJoinForm">
+        <label>Network name <input id="nrClientJoinSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
+        <label>Security <select id="nrClientJoinSecurity" class="text-input"${disabled}>
+          <option value="wpa2"${draft.security === 'wpa2' ? ' selected' : ''}>WPA2 Personal</option>
+          <option value="open"${draft.security === 'open' ? ' selected' : ''}>Open</option>
+        </select></label>
+        <label id="nrClientJoinPasswordRow"${draft.security === 'open' ? ' hidden' : ''}>Passphrase
+          <input id="nrClientJoinPassword" class="text-input" type="password" autocomplete="off"
+            minlength="8" maxlength="63"${draft.security === 'open' ? ' disabled' : ' required' + disabled}></label>
+        <label><input id="nrClientJoinHidden" type="checkbox"${draft.hidden ? ' checked' : ''}${disabled}> Hidden network</label>
+        <button id="nrClientJoinGo" class="action" type="button"${disabled}>JOIN NETWORK</button>
+      </form>`;
+    }
     if (state.nrClientLinkResult) {
       const result = state.nrClientLinkResult;
       details += notice(result.text, result.ok ? '' : 'error');
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
-      + notice('Wi-Fi configuration is unavailable in this view.'))
+      + (d.client_join_available ? '' : notice('Wi-Fi configuration is unavailable in this view.')))
       + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
@@ -562,6 +578,45 @@ function bindNetrunner() {
   }
   $('#nrDisconnectClient')?.addEventListener('click', () => updateClientLink(false));
   $('#nrReconnectClient')?.addEventListener('click', () => updateClientLink(true));
+  const joinForm = $('#nrClientJoinForm');
+  if (joinForm) {
+    const ssid = $('#nrClientJoinSsid'), security = $('#nrClientJoinSecurity');
+    const password = $('#nrClientJoinPassword'), hidden = $('#nrClientJoinHidden');
+    const remember = () => {
+      state.nrClientJoin = {ssid: ssid.value, security: security.value, hidden: hidden.checked};
+    };
+    joinForm.addEventListener('input', remember);
+    security.addEventListener('change', () => {
+      const open = security.value === 'open';
+      $('#nrClientJoinPasswordRow').hidden = open;
+      password.disabled = open;
+      password.required = !open;
+      if (open) password.value = '';
+    });
+    joinForm.addEventListener('submit', event => event.preventDefault());
+    $('#nrClientJoinGo').addEventListener('click', async () => {
+      if (state.netrunnerBusy || !joinForm.reportValidity()) return;
+      remember();
+      const request = {...state.nrClientJoin, passphrase: password.disabled ? '' : password.value};
+      password.value = '';
+      state.netrunnerBusy = 'Joining the Wi-Fi network…';
+      state.nrClientLinkResult = null;
+      render();
+      try {
+        const {ok, data} = await post('client/join-session', request);
+        const joined = ok && data.ok === true && data.state === 'CONNECTED';
+        state.nrClientLinkResult = {ok: joined, text: joined ? 'Wi-Fi client connected.'
+          : data.message || 'Could not confirm the network joined. Refresh Network to check.'};
+      } catch {
+        state.nrClientLinkResult = {ok: false, text: 'Could not confirm the network joined. Refresh Network to check.'};
+      } finally {
+        request.passphrase = '';
+        state.netrunnerBusy = null;
+        reloadNetrunner();
+        render();
+      }
+    });
+  }
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
     reloadNetrunner();
@@ -661,4 +716,5 @@ viewTheme?.addEventListener('change', () => {
 $('#advanced')?.addEventListener('change', () => render());
 
 render();
-setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot) reloadNetrunner(); }, 15000);
+setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
+    && !$('#nrClientJoinPassword')?.value) reloadNetrunner(); }, 15000);

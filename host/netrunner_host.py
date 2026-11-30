@@ -307,6 +307,23 @@ class NetrunnerHost:
             return {"ok": False, "error": "CLIENT_REJECTED", "message": _sanitize(str(e))}
         return self.apply_steps(steps, "CLIENT_CONNECT")
 
+    @staticmethod
+    def client_join_parameters(body):
+        """Validate the embedded client request before it crosses the host boundary."""
+        if set(body) != {"ssid", "security", "passphrase", "hidden"} or type(body["hidden"]) is not bool:
+            raise HostError("CLIENT_REJECTED", "Enter a network name and choose its security type.")
+        try:
+            ssid = netrunner.validate_ssid(body["ssid"])
+            if body["security"] == "wpa2":
+                psk = netrunner.derive_psk(ssid, body["passphrase"])
+            elif body["security"] == "open" and body["passphrase"] == "":
+                psk = None
+            else:
+                raise HostError("CLIENT_REJECTED", "Choose Open or WPA2 Personal for this network.")
+        except netrunner.NetrunnerError as error:
+            raise HostError("CLIENT_REJECTED", str(error)) from None
+        return {"ssid_hex": ssid.encode("utf-8").hex(), "psk": psk, "hidden": body["hidden"]}
+
     def client_disconnect(self, _body=None) -> dict:
         return self.apply_steps(netrunner.client_disconnect_steps(**self._radio_args()),
                                 "CLIENT_DISCONNECT")
