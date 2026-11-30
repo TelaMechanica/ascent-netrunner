@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrEmbeddedAp: null, nrClientLinkResult: null, nrClientJoin: null,
+  nrEmbeddedAp: null, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -188,6 +188,14 @@ function netrunnerPanel() {
     }
     const apChannels = Array.isArray(d.embedded_ap_channels)
       ? d.embedded_ap_channels.filter(channel => Number.isInteger(channel) && channel > 0 && channel <= 165) : [];
+    if (d.ap_channel_read_available) {
+      details += `<div class="toolbar"><button class="secondary" id="nrReadEmbeddedApChannels"
+        type="button"${state.netrunnerBusy ? ' disabled' : ''}>READ AP CHANNELS</button></div>`;
+      if (state.nrEmbeddedApChannels !== null) {
+        details += kv('Available AP channels', state.nrEmbeddedApChannels.join(', ') || 'None reported', false);
+      }
+      if (state.nrEmbeddedApChannelError) details += notice(state.nrEmbeddedApChannelError, 'error');
+    }
     if (apChannels.length) {
       const draft = state.nrEmbeddedAp || {ssid: d.observed_wifi_mode === 'AP' ? wifi.ssid || '' : '',
                                            channel: apChannels.includes(wifi.channel) ? wifi.channel : apChannels[0]};
@@ -650,6 +658,23 @@ function bindNetrunner() {
       }
     });
   }
+  $('#nrReadEmbeddedApChannels')?.addEventListener('click', async () => {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = 'Reading available AP channels…';
+    state.nrEmbeddedApChannels = null;
+    state.nrEmbeddedApChannelError = null;
+    render();
+    try {
+      const {ok, data} = await post('ap/read-channels', {});
+      if (!ok || data.ok !== true || !Array.isArray(data.channels)) throw new Error('AP channels unavailable');
+      state.nrEmbeddedApChannels = data.channels;
+    } catch {
+      state.nrEmbeddedApChannelError = 'Could not read available AP channels.';
+    } finally {
+      state.netrunnerBusy = null;
+      render();
+    }
+  });
   const apForm = $('#nrEmbeddedApForm');
   if (apForm) {
     const ssid = $('#nrEmbeddedApSsid'), channel = $('#nrEmbeddedApChannel');
