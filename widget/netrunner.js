@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrRtspSettings: null, nrRtspBusy: false, nrRtspError: null,
+  nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
 function invalidateNetrunnerRead() {
@@ -171,7 +171,9 @@ function netrunnerUsbHandoffPanel(d) {
 function nrRtspPanel() {
   if (state.netrunner?.rtsp_settings_available) {
     let body = `<div class="toolbar"><button class="secondary" id="nrRtspRead"${state.nrRtspBusy ? ' disabled' : ''}>READ SETTINGS</button></div>`;
-    if (state.nrRtspBusy) body += '<p role="status">Reading saved encoder settings…</p>';
+    if (state.nrRtspBusy) body += `<p role="status">${state.nrRtspBusy === 'save'
+      ? 'Saving encoder settings…' : 'Reading saved encoder settings…'}</p>`;
+    if (state.nrRtspResult) body += notice(state.nrRtspResult);
     if (state.nrRtspError) body += notice(state.nrRtspError, 'error');
     const fields = state.nrRtspSettings?.fields;
     if (fields) {
@@ -180,6 +182,17 @@ function nrRtspPanel() {
       body += kv('RTSP bitrate (×1024 bit/s)', setting(fields.rtsp_br), false)
         + kv('Shared GOP / keyframe interval (frames)', setting(fields.venc_gop), false)
         + kv('Running encoder', 'Not observed', false);
+      if (state.netrunner.rtsp_save_available && state.nrRtspDraft) {
+        const disabled = state.nrRtspBusy ? ' disabled' : '';
+        const draft = state.nrRtspDraft;
+        body += `<form id="nrRtspForm">
+          <label>RTSP bitrate (×1024 bit/s) <input id="nrRtspBitrate" class="text-input" type="number"
+            min="1024" max="51200" step="1" required value="${esc(draft.rtsp_br)}"${disabled}></label>
+          <label>Shared GOP / keyframe interval (frames) <input id="nrRtspGop" class="text-input" type="number"
+            min="10" max="120" step="1" required value="${esc(draft.venc_gop)}"${disabled}></label>
+          <div class="toolbar"><button class="action" type="submit"${disabled}>SAVE FOR NEXT RESTART</button></div>
+        </form>`;
+      }
     }
     return panel('RTSP SERVER ENCODING', body);
   }
@@ -445,25 +458,51 @@ async function updateNetrunnerStartup(applyNow) {
 
 /* --- binding -------------------------------------------------------------- */
 function bindNetrunner() {
-  $('#nrRtspRead')?.addEventListener('click', async () => {
+  async function updateRtsp(action, body) {
     if (state.nrRtspBusy) return;
-    state.nrRtspBusy = true;
-    state.nrRtspSettings = null;
+    state.nrRtspBusy = action;
     state.nrRtspError = null;
+    state.nrRtspResult = null;
     render();
     try {
-      const { ok, data } = await post('rtsp-encoding/read', {});
+      const { ok, data } = await post('rtsp-encoding/' + action, body);
       if (!ok || data.ok !== true || !data.fields?.rtsp_br || !data.fields?.venc_gop) {
-        state.nrRtspError = data.message || 'Could not read saved encoder settings.';
+        state.nrRtspError = data.message || 'Could not confirm encoder settings. Read Settings before trying again.';
+        state.nrRtspSettings = null;
+        state.nrRtspDraft = null;
       } else {
         state.nrRtspSettings = data;
+        state.nrRtspDraft = Object.fromEntries(Object.entries(data.fields)
+          .map(([name, field]) => [name, field.startup_value]));
+        if (action === 'save') state.nrRtspResult = data.changed
+          ? 'Settings saved. They take effect after the receiver restarts.'
+          : 'Settings already saved.';
       }
     } catch {
-      state.nrRtspError = 'Could not read saved encoder settings.';
+      state.nrRtspError = 'Could not confirm encoder settings. Read Settings before trying again.';
+      state.nrRtspSettings = null;
+      state.nrRtspDraft = null;
     } finally {
-      state.nrRtspBusy = false;
+      state.nrRtspBusy = null;
       render();
     }
+  }
+
+  $('#nrRtspRead')?.addEventListener('click', () => updateRtsp('read', {}));
+  $('#nrRtspBitrate')?.addEventListener('input', event => {
+    state.nrRtspDraft.rtsp_br = event.target.value;
+  });
+  $('#nrRtspGop')?.addEventListener('input', event => {
+    state.nrRtspDraft.venc_gop = event.target.value;
+  });
+  $('#nrRtspForm')?.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!state.nrRtspSettings?.digest) return;
+    updateRtsp('save', {
+      digest: state.nrRtspSettings.digest,
+      rtsp_br: Number(state.nrRtspDraft.rtsp_br),
+      venc_gop: Number(state.nrRtspDraft.venc_gop),
+    });
   });
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
