@@ -134,6 +134,11 @@ function netrunnerPanel() {
     const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:'NOT READ';
     const wifi=d.observed_wifi||{};
     let details=kv('Mode',mode,false);
+    if (d.observed_wifi_mode === 'CLIENT') {
+      const status = wifi.associated === true ? val('CONNECTED', 'okc')
+        : wifi.associated === false ? val('DISCONNECTED', 'muted') : val('NOT OBSERVED', 'muted');
+      details += kv('Client link', status, false);
+    }
     if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
     if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
     if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
