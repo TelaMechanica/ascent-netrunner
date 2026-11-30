@@ -336,6 +336,23 @@ class NetrunnerHost:
             raise HostError("CLIENT_REJECTED", str(error)) from None
         return {"ssid_hex": ssid.encode("utf-8").hex(), "psk": psk, "hidden": body["hidden"]}
 
+    def startup_policy_parameters(self, body):
+        if set(body) != {"mode", "ssid", "passphrase", "channel"}:
+            raise HostError("STARTUP_REJECTED", "Check the startup mode and Wi-Fi settings.")
+        mode = body["mode"]
+        if mode == "OFF" and body["ssid"] == body["passphrase"] == "" and body["channel"] is None:
+            return {"mode": mode, "ssid_hex": None, "psk": None, "hidden": False, "channel": None}
+        if mode == "AP":
+            params = self.embedded_ap_parameters({key: body[key] for key in ("ssid", "passphrase", "channel")})
+            return {"mode": mode, "hidden": False, **params}
+        if mode == "CLIENT" and body["channel"] is None:
+            params = self.client_join_parameters({
+                "ssid": body["ssid"], "passphrase": body["passphrase"], "hidden": False,
+                "security": "open" if body["passphrase"] == "" else "wpa2",
+            })
+            return {"mode": mode, "channel": None, **params}
+        raise HostError("STARTUP_REJECTED", "Check the startup mode and Wi-Fi settings.")
+
     def client_disconnect(self, _body=None) -> dict:
         return self.apply_steps(netrunner.client_disconnect_steps(**self._radio_args()),
                                 "CLIENT_DISCONNECT")
