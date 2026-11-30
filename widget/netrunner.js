@@ -236,6 +236,10 @@ function netrunnerPanel() {
       } else if (startup && Object.hasOwn(startupLabels,startup.state)) {
         body += kv('Saved policy', startupLabels[startup.state], false);
       }
+      if (d.startup_policy_install_available && startup?.state === 'absent' && startup.install_ready === true) {
+        body += `<button class="action" id="nrInstallStartupPolicy" type="button"
+          ${state.nrEmbeddedStartupBusy ? 'disabled' : ''}>SET UP STARTUP POLICY</button>`;
+      }
       if (d.startup_policy_save_available && startup?.state === 'saved') {
         const draft = state.nrStartupDraft || {mode: startup.mode, ssid: '', channel: ''};
         const disabled = state.nrEmbeddedStartupBusy ? ' disabled' : '';
@@ -713,6 +717,25 @@ function bindNetrunner() {
       state.nrEmbeddedStartup = ok && data.ok === true ? data : {state: 'unavailable'};
     } catch {
       state.nrEmbeddedStartup = {state: 'unavailable'};
+    } finally {
+      state.nrEmbeddedStartupBusy = false;
+      render();
+    }
+  });
+  $('#nrInstallStartupPolicy')?.addEventListener('click', async () => {
+    if (state.nrEmbeddedStartupBusy) return;
+    state.nrEmbeddedStartupBusy = true;
+    state.nrStartupSaveResult = null;
+    render();
+    const fallback = 'Could not confirm startup setup. Read Startup Policy to check.';
+    try {
+      const {ok, data} = await post('startup/install-policy', {});
+      const installed = ok && data.ok === true && data.state === 'saved' && data.mode === 'OFF';
+      if (installed) state.nrEmbeddedStartup = data;
+      state.nrStartupSaveResult = {ok: installed, text: installed ? 'Startup policy set up. Saved mode is Off.'
+        : data.message || fallback};
+    } catch {
+      state.nrStartupSaveResult = {ok: false, text: fallback};
     } finally {
       state.nrEmbeddedStartupBusy = false;
       render();
