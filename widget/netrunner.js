@@ -186,7 +186,7 @@ function netrunnerPanel() {
         <button id="nrClientJoinGo" class="action" type="button"${disabled}>JOIN NETWORK</button>
       </form>`;
     }
-    const apChannels = d.ap_start_available && Array.isArray(state.nrEmbeddedApChannels)
+    const apChannels = (d.ap_start_available || d.ap_update_available) && Array.isArray(state.nrEmbeddedApChannels)
       ? state.nrEmbeddedApChannels.filter(channel => Number.isInteger(channel) && channel > 0 && channel <= 165) : [];
     if (d.ap_channel_read_available) {
       details += `<div class="toolbar"><button class="secondary" id="nrReadEmbeddedApChannels"
@@ -208,7 +208,7 @@ function netrunnerPanel() {
           ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
         </select></label>
         <button id="nrEmbeddedApGo" class="action" type="button"${disabled}>
-          TURN ON ACCESS POINT
+          ${d.ap_update_available ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT'}
         </button>
       </form>`;
     }
@@ -709,16 +709,20 @@ function bindNetrunner() {
       remember();
       const request = {...state.nrEmbeddedAp, passphrase: password.value};
       password.value = '';
-      state.netrunnerBusy = 'Starting the access point…';
+      const updating = state.netrunner?.ap_update_available === true;
+      const action = updating ? 'update-session' : 'configure-session';
+      const fallback = updating ? 'Could not confirm the access point update. Refresh Network to check.'
+        : 'Could not confirm the access point started. Refresh Network to check.';
+      state.netrunnerBusy = updating ? 'Updating the access point…' : 'Starting the access point…';
       state.nrClientLinkResult = null;
       render();
       try {
-        const {ok, data} = await post('ap/configure-session', request);
+        const {ok, data} = await post('ap/' + action, request);
         const active = ok && data.ok === true && data.state === 'AP';
-        state.nrClientLinkResult = {ok: active, text: active ? 'Access point active.'
-          : data.message || 'Could not confirm the access point started. Refresh Network to check.'};
+        state.nrClientLinkResult = {ok: active, text: active ? (updating ? 'Access point updated.' : 'Access point active.')
+          : data.message || fallback};
       } catch {
-        state.nrClientLinkResult = {ok: false, text: 'Could not confirm the access point started. Refresh Network to check.'};
+        state.nrClientLinkResult = {ok: false, text: fallback};
       } finally {
         request.passphrase = '';
         state.netrunnerBusy = null;
