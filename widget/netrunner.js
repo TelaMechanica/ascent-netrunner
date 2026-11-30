@@ -172,7 +172,8 @@ function nrRtspPanel() {
   if (state.netrunner?.rtsp_settings_available) {
     let body = `<div class="toolbar"><button class="secondary" id="nrRtspRead"${state.nrRtspBusy ? ' disabled' : ''}>READ SETTINGS</button></div>`;
     if (state.nrRtspBusy) body += `<p role="status">${state.nrRtspBusy === 'save'
-      ? 'Saving encoder settings…' : 'Reading saved encoder settings…'}</p>`;
+      ? 'Saving encoder settings…' : state.nrRtspBusy === 'default'
+        ? 'Restoring encoder settings…' : 'Reading saved encoder settings…'}</p>`;
     if (state.nrRtspResult) body += notice(state.nrRtspResult);
     if (state.nrRtspError) body += notice(state.nrRtspError, 'error');
     const fields = state.nrRtspSettings?.fields;
@@ -190,7 +191,10 @@ function nrRtspPanel() {
             min="1024" max="51200" step="1" required value="${esc(draft.rtsp_br)}"${disabled}></label>
           <label>Shared GOP / keyframe interval (frames) <input id="nrRtspGop" class="text-input" type="number"
             min="10" max="120" step="1" required value="${esc(draft.venc_gop)}"${disabled}></label>
-          <div class="toolbar"><button class="action" type="submit"${disabled}>SAVE FOR NEXT RESTART</button></div>
+          <div class="toolbar"><button class="action" type="submit"${disabled}>SAVE FOR NEXT RESTART</button>
+            ${state.netrunner.rtsp_restore_available && state.nrRtspSettings.baseline_available
+              ? `<button class="secondary" id="nrRtspDefault" type="button"${disabled}>RESTORE DEFAULT</button>` : ''}
+          </div>
         </form>`;
       }
     }
@@ -477,6 +481,9 @@ function bindNetrunner() {
         if (action === 'save') state.nrRtspResult = data.changed
           ? 'Settings saved. They take effect after the receiver restarts.'
           : 'Settings already saved.';
+        if (action === 'default') state.nrRtspResult = data.changed
+          ? 'Original settings restored. They take effect after the receiver restarts.'
+          : 'Original settings already saved.';
       }
     } catch {
       state.nrRtspError = 'Could not confirm encoder settings. Read Settings before trying again.';
@@ -494,6 +501,10 @@ function bindNetrunner() {
   });
   $('#nrRtspGop')?.addEventListener('input', event => {
     state.nrRtspDraft.venc_gop = event.target.value;
+  });
+  $('#nrRtspDefault')?.addEventListener('click', () => {
+    const digest = state.nrRtspSettings?.digest;
+    if (digest) updateRtsp('default', {digest});
   });
   $('#nrRtspForm')?.addEventListener('submit', event => {
     event.preventDefault();
