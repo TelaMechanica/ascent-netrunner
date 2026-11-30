@@ -57,6 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
+  nrRtspSettings: null, nrRtspBusy: false, nrRtspError: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
 function invalidateNetrunnerRead() {
@@ -143,7 +144,8 @@ function netrunnerPanel() {
       }
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
-      + notice('Wi-Fi configuration is unavailable in this view.'));
+      + notice('Wi-Fi configuration is unavailable in this view.'))
+      + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
@@ -167,6 +169,20 @@ function netrunnerUsbHandoffPanel(d) {
 
 /* --- RTSP server encoding (separate subsystem in AC+) --------------------- */
 function nrRtspPanel() {
+  if (state.netrunner?.rtsp_settings_available) {
+    let body = `<div class="toolbar"><button class="secondary" id="nrRtspRead"${state.nrRtspBusy ? ' disabled' : ''}>READ SETTINGS</button></div>`;
+    if (state.nrRtspBusy) body += '<p role="status">Reading saved encoder settings…</p>';
+    if (state.nrRtspError) body += notice(state.nrRtspError, 'error');
+    const fields = state.nrRtspSettings?.fields;
+    if (fields) {
+      const setting = field => String(field.startup_value)
+        + (field.valid ? '' : field.present ? ' (firmware default, saved value invalid)' : ' (firmware default)');
+      body += kv('RTSP bitrate (×1024 bit/s)', setting(fields.rtsp_br), false)
+        + kv('Shared GOP / keyframe interval (frames)', setting(fields.venc_gop), false)
+        + kv('Running encoder', 'Not observed', false);
+    }
+    return panel('RTSP SERVER ENCODING', body);
+  }
   return panel('RTSP SERVER ENCODING',
     notice('RTSP server encoding is part of the integrated application and is not '
       + 'exposed by the standalone Netrunner widget.'));
@@ -429,6 +445,26 @@ async function updateNetrunnerStartup(applyNow) {
 
 /* --- binding -------------------------------------------------------------- */
 function bindNetrunner() {
+  $('#nrRtspRead')?.addEventListener('click', async () => {
+    if (state.nrRtspBusy) return;
+    state.nrRtspBusy = true;
+    state.nrRtspSettings = null;
+    state.nrRtspError = null;
+    render();
+    try {
+      const { ok, data } = await post('rtsp-encoding/read', {});
+      if (!ok || data.ok !== true || !data.fields?.rtsp_br || !data.fields?.venc_gop) {
+        state.nrRtspError = data.message || 'Could not read saved encoder settings.';
+      } else {
+        state.nrRtspSettings = data;
+      }
+    } catch {
+      state.nrRtspError = 'Could not read saved encoder settings.';
+    } finally {
+      state.nrRtspBusy = false;
+      render();
+    }
+  });
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
     reloadNetrunner();
