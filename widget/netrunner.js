@@ -124,7 +124,10 @@ function netrunnerPanel() {
     b += notice('No network connections were reported by the receiver.');
   }
   if (d.network_read_only) {
-    return panel('NETWORK', b) + panel('VRX WI-FI', notice('Wi-Fi controls are unavailable in this view.'));
+    const modes={AP:'ACCESS POINT',CLIENT:'CLIENT'};
+    const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:'NOT READ';
+    return panel('NETWORK', b) + panel('VRX WI-FI', kv('Mode',mode,false)
+      + notice('Wi-Fi controls are unavailable in this view.'));
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
