@@ -149,6 +149,11 @@ function netrunnerPanel() {
         details += kv('Wi-Fi IPv4', ipv4.length ? ipv4.join(', ') : val('NOT OBSERVED', 'muted'), false);
       }
     }
+    if (d.observed_wifi_mode === 'AP') {
+      const count = wifi.associated_clients;
+      details += kv('Connected clients', Number.isInteger(count) && count >= 0
+        ? String(count) : val('NOT OBSERVED', 'muted'), false);
+    }
     if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
     if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
     if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
