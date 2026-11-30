@@ -212,6 +212,10 @@ function netrunnerPanel() {
         </button>
       </form>`;
     }
+    if (d.ap_stop_available) {
+      details += `<div class="toolbar"><button class="secondary" id="nrEmbeddedApStop" type="button"
+        ${state.netrunnerBusy ? 'disabled' : ''}>STOP ACCESS POINT</button></div>`;
+    }
     if (state.nrClientLinkResult) {
       const result = state.nrClientLinkResult;
       details += notice(result.text, result.ok ? '' : 'error');
@@ -672,6 +676,24 @@ function bindNetrunner() {
       state.nrEmbeddedApChannelError = 'Could not read available AP channels.';
     } finally {
       state.netrunnerBusy = null;
+      render();
+    }
+  });
+  $('#nrEmbeddedApStop')?.addEventListener('click', async () => {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = 'Stopping the access point…';
+    state.nrClientLinkResult = null;
+    render();
+    const fallback = 'Could not confirm the access point stopped. Refresh Network to check.';
+    try {
+      const {ok, data} = await post('ap/stop-session', {});
+      const stopped = ok && data.ok === true && data.state === 'STOPPED';
+      state.nrClientLinkResult = {ok: stopped, text: stopped ? 'Access point stopped.' : data.message || fallback};
+    } catch {
+      state.nrClientLinkResult = {ok: false, text: fallback};
+    } finally {
+      state.netrunnerBusy = null;
+      reloadNetrunner();
       render();
     }
   });
