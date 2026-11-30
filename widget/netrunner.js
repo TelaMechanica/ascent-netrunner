@@ -186,8 +186,8 @@ function netrunnerPanel() {
         <button id="nrClientJoinGo" class="action" type="button"${disabled}>JOIN NETWORK</button>
       </form>`;
     }
-    const apChannels = Array.isArray(d.embedded_ap_channels)
-      ? d.embedded_ap_channels.filter(channel => Number.isInteger(channel) && channel > 0 && channel <= 165) : [];
+    const apChannels = d.ap_start_available && Array.isArray(state.nrEmbeddedApChannels)
+      ? state.nrEmbeddedApChannels.filter(channel => Number.isInteger(channel) && channel > 0 && channel <= 165) : [];
     if (d.ap_channel_read_available) {
       details += `<div class="toolbar"><button class="secondary" id="nrReadEmbeddedApChannels"
         type="button"${state.netrunnerBusy ? ' disabled' : ''}>READ AP CHANNELS</button></div>`;
@@ -208,7 +208,7 @@ function netrunnerPanel() {
           ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
         </select></label>
         <button id="nrEmbeddedApGo" class="action" type="button"${disabled}>
-          ${d.observed_wifi_mode === 'AP' ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT'}
+          TURN ON ACCESS POINT
         </button>
       </form>`;
     }

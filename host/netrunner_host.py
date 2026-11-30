@@ -293,6 +293,18 @@ class NetrunnerHost:
             out["wifi"] = self.document().get("wifi")
         return out
 
+    @staticmethod
+    def embedded_ap_parameters(body):
+        if set(body) != {"ssid", "passphrase", "channel"} or type(body["channel"]) is not int:
+            raise HostError("AP_REJECTED", "Enter a network name, WPA2 passphrase and channel.")
+        try:
+            ssid = netrunner.validate_ssid(body["ssid"])
+            psk = netrunner.derive_psk(ssid, body["passphrase"])
+            channel = netrunner.validate_channel(body["channel"])
+        except netrunner.NetrunnerError as error:
+            raise HostError("AP_REJECTED", str(error)) from None
+        return {"ssid_hex": ssid.encode("utf-8").hex(), "psk": psk, "channel": channel}
+
     def ap_disable(self, _body=None) -> dict:
         return self.apply_steps(netrunner.ap_disable_steps(**self._radio_args()), "AP_DISABLE")
 
