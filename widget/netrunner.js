@@ -135,8 +135,15 @@ function netrunnerPanel() {
     if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
     if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
     if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
+    if(d.scan_available){
+      details+=`<div class="toolbar"><button class="secondary" id="nrScan"${state.netrunnerBusy?' disabled':''}>SCAN FOR NETWORKS</button></div>`;
+      if(Array.isArray(state.nrScan)){
+        details+=state.nrScan.length?nrScanTable(state.nrScan,false)
+          :notice(state.nrScanNote||'No networks found.');
+      }
+    }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
-      + notice('Wi-Fi controls are unavailable in this view.'));
+      + notice('Wi-Fi configuration is unavailable in this view.'));
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
@@ -166,12 +173,13 @@ function nrRtspPanel() {
 }
 
 /* --- VRX Wi-Fi ------------------------------------------------------------ */
-function nrScanTable(rows) {
-  return `<table><thead><tr><th>NETWORK</th><th>SIGNAL</th><th>SECURITY</th><th></th></tr></thead><tbody>`
+function nrScanTable(rows, selectable=true) {
+  return `<table><thead><tr><th>NETWORK</th><th>SIGNAL</th><th>SECURITY</th>${selectable?'<th></th>':''}</tr></thead><tbody>`
     + rows.map(n => `<tr><td>${n.hidden ? `<span class="muted">(hidden) ${esc(n.bssid)}</span>` : esc(n.ssid)}</td>`
       + `<td>${n.signal === null ? '—' : esc(String(n.signal)) + ' dBm'}</td>`
       + `<td>${n.secured ? 'WPA2' : valText(val('OPEN', 'warnc'))}</td>`
-      + `<td>${n.hidden ? '' : `<button class="secondary" data-nr-join="${esc(n.ssid)}" data-nr-secured="${n.secured ? '1' : '0'}">USE</button>`}</td></tr>`).join('')
+      + (selectable?`<td>${n.hidden ? '' : `<button class="secondary" data-nr-join="${esc(n.ssid)}" data-nr-secured="${n.secured ? '1' : '0'}">USE</button>`}</td>`:'')
+      + '</tr>').join('')
     + `</tbody></table>`;
 }
 
