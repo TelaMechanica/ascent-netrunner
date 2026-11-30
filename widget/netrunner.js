@@ -277,6 +277,9 @@ function netrunnerPanel() {
       const profiles = {spectator60: '60 fps spectator profile', stock: 'Stock receiver stream'};
       const profile = Object.hasOwn(profiles, handoff.running_profile) ? profiles[handoff.running_profile] : 'Not verified';
       body += kv('Running stream', profile, false);
+      const assets = {verified: 'Verified', absent: 'Not installed', unverified: 'Not verified'};
+      body += kv('Wi-Fi files', Object.hasOwn(assets, handoff.wifi_assets)
+        ? assets[handoff.wifi_assets] : 'Not observed', false);
       handoffPanel = panel('PHONE HANDOFF', body);
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
