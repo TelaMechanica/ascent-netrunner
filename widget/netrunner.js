@@ -274,7 +274,9 @@ function netrunnerPanel() {
         ? 'Mounted · ' + (sd.filesystem === 'vfat' ? 'FAT32' : 'exFAT')
         : supported && sd.writable === false ? 'Mounted read-only'
         : sd?.mounted === false ? 'Insert a writable FAT32 or exFAT SD card' : 'Not observed', false);
-      body += kv('Stream setup', 'Not verified', false);
+      const profiles = {spectator60: '60 fps spectator profile', stock: 'Stock receiver stream'};
+      const profile = Object.hasOwn(profiles, handoff.running_profile) ? profiles[handoff.running_profile] : 'Not verified';
+      body += kv('Running stream', profile, false);
       handoffPanel = panel('PHONE HANDOFF', body);
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
