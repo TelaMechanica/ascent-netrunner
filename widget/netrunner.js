@@ -138,6 +138,16 @@ function netrunnerPanel() {
       const status = wifi.associated === true ? val('CONNECTED', 'okc')
         : wifi.associated === false ? val('DISCONNECTED', 'muted') : val('NOT OBSERVED', 'muted');
       details += kv('Client link', status, false);
+      if (wifi.associated === true) {
+        const wifiInterface = ifs.find(network => network.name === 'wlan0');
+        const ipv4 = (wifiInterface?.addresses || []).map(address => address.split('/')[0])
+          .filter(address => {
+            const octets = address.split('.');
+            return octets.length === 4 && octets.every(part => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255)
+              && Number(octets[0]) !== 0 && Number(octets[0]) !== 127 && Number(octets[0]) < 224;
+          });
+        details += kv('Wi-Fi IPv4', ipv4.length ? ipv4.join(', ') : val('NOT OBSERVED', 'muted'), false);
+      }
     }
     if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
     if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
@@ -605,7 +615,7 @@ function bindNetrunner() {
       try {
         const {ok, data} = await post('client/join-session', request);
         const joined = ok && data.ok === true && data.state === 'CONNECTED';
-        state.nrClientLinkResult = {ok: joined, text: joined ? 'Wi-Fi client connected.'
+        state.nrClientLinkResult = {ok: joined, text: joined ? 'Wi-Fi client associated. Check Wi-Fi IPv4 for its address.'
           : data.message || 'Could not confirm the network joined. Refresh Network to check.'};
       } catch {
         state.nrClientLinkResult = {ok: false, text: 'Could not confirm the network joined. Refresh Network to check.'};
