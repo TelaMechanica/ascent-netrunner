@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrEmbeddedStartup: null, nrEmbeddedStartupBusy: false,
+  nrEmbeddedStartup: null, nrEmbeddedStartupBusy: false, nrStartupDraft: null, nrStartupSaveResult: null,
   nrEmbeddedAp: null, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
@@ -235,6 +235,29 @@ function netrunnerPanel() {
         body += notice('Could not read saved Wi-Fi settings.', 'error');
       } else if (startup && Object.hasOwn(startupLabels,startup.state)) {
         body += kv('Saved policy', startupLabels[startup.state], false);
+      }
+      if (d.startup_policy_save_available && startup?.state === 'saved') {
+        const draft = state.nrStartupDraft || {mode: startup.mode, ssid: '', channel: ''};
+        const disabled = state.nrEmbeddedStartupBusy ? ' disabled' : '';
+        const modeOptions = [['AP', 'Access point'], ['CLIENT', 'Client'], ['OFF', 'Off']];
+        const channels = state.nrEmbeddedApChannels || [];
+        body += `<form id="nrStartupPolicyForm">
+          <label>Mode after reboot <select id="nrStartupMode"${disabled}>
+            ${modeOptions.map(([value, label]) => `<option value="${value}"${draft.mode === value ? ' selected' : ''}>${label}</option>`).join('')}
+          </select></label>
+          ${draft.mode === 'OFF' ? '' : `<label>Network name <input id="nrStartupSsid" required value="${esc(draft.ssid)}"${disabled}></label>
+            <label>WPA2 passphrase <input id="nrStartupPassword" type="password" autocomplete="off" minlength="8" maxlength="63"
+              ${draft.mode === 'AP' ? ' required' : ' placeholder="Leave blank for an open network"'}${disabled}></label>`}
+          ${draft.mode === 'AP' ? `<label>Channel <select id="nrStartupChannel" required${disabled}>
+            <option value="">Choose a channel</option>
+            ${channels.map(channel => `<option value="${esc(channel)}"${String(channel) === draft.channel ? ' selected' : ''}>${esc(channel)}</option>`).join('')}
+          </select></label>` : ''}
+          <button class="action" id="nrSaveStartupPolicy" type="button"${disabled}>SAVE FOR NEXT REBOOT</button>
+        </form>`;
+      }
+      if (state.nrStartupSaveResult) {
+        const result = state.nrStartupSaveResult;
+        body += notice(result.text, result.ok ? '' : 'error');
       }
       startupPanel = panel('WI-FI STARTUP', body);
     }
@@ -695,6 +718,41 @@ function bindNetrunner() {
       render();
     }
   });
+  const startupForm = $('#nrStartupPolicyForm');
+  if (startupForm) {
+    const mode = $('#nrStartupMode'), ssid = $('#nrStartupSsid'), password = $('#nrStartupPassword');
+    const channel = $('#nrStartupChannel');
+    const remember = () => {
+      state.nrStartupDraft = {mode: mode.value, ssid: ssid?.value || '', channel: channel?.value || ''};
+    };
+    startupForm.addEventListener('input', remember);
+    startupForm.addEventListener('submit', event => event.preventDefault());
+    mode.addEventListener('change', () => { remember(); render(); });
+    $('#nrSaveStartupPolicy').addEventListener('click', async () => {
+      if (state.nrEmbeddedStartupBusy || !startupForm.reportValidity()) return;
+      remember();
+      const selected = state.nrStartupDraft;
+      const request = {mode: selected.mode, ssid: selected.mode === 'OFF' ? '' : selected.ssid,
+        passphrase: password?.value || '', channel: selected.mode === 'AP' ? Number(selected.channel) : null};
+      if (password) password.value = '';
+      state.nrEmbeddedStartupBusy = true;
+      state.nrStartupSaveResult = null;
+      render();
+      const fallback = 'Could not confirm startup settings were saved. Read Startup Policy to check.';
+      try {
+        const {ok, data} = await post('startup/save-policy', request);
+        const saved = ok && data.ok === true && data.state === 'saved' && data.mode === request.mode;
+        if (saved) state.nrEmbeddedStartup = data;
+        state.nrStartupSaveResult = {ok: saved, text: saved ? 'Wi-Fi startup settings saved for next reboot.' : data.message || fallback};
+      } catch {
+        state.nrStartupSaveResult = {ok: false, text: fallback};
+      } finally {
+        request.passphrase = '';
+        state.nrEmbeddedStartupBusy = false;
+        render();
+      }
+    });
+  }
   $('#nrReadEmbeddedApChannels')?.addEventListener('click', async () => {
     if (state.netrunnerBusy) return;
     state.netrunnerBusy = 'Reading available AP channels…';
@@ -865,4 +923,5 @@ $('#advanced')?.addEventListener('change', () => render());
 render();
 setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
     && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
-    && !$('#nrEmbeddedApPassword')?.value) reloadNetrunner(); }, 15000);
+    && !$('#nrEmbeddedApPassword')?.value && !$('#nrStartupPolicyForm')?.contains(document.activeElement)
+    && !$('#nrStartupPassword')?.value) reloadNetrunner(); }, 15000);
