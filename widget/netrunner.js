@@ -130,7 +130,12 @@ function netrunnerPanel() {
   if (d.network_read_only) {
     const modes={AP:'ACCESS POINT',CLIENT:'CLIENT'};
     const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:'NOT READ';
-    return panel('NETWORK', b) + panel('VRX WI-FI', kv('Mode',mode,false)
+    const wifi=d.observed_wifi||{};
+    let details=kv('Mode',mode,false);
+    if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
+    if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
+    if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
+    return panel('NETWORK', b) + panel('VRX WI-FI', details
       + notice('Wi-Fi controls are unavailable in this view.'));
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
