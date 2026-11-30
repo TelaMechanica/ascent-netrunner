@@ -191,7 +191,7 @@ function nrRtspPanel() {
             min="1024" max="51200" step="1" required value="${esc(draft.rtsp_br)}"${disabled}></label>
           <label>Shared GOP / keyframe interval (frames) <input id="nrRtspGop" class="text-input" type="number"
             min="10" max="120" step="1" required value="${esc(draft.venc_gop)}"${disabled}></label>
-          <div class="toolbar"><button class="action" type="submit"${disabled}>SAVE FOR NEXT RESTART</button>
+          <div class="toolbar"><button class="action" id="nrRtspSave" type="button"${disabled}>SAVE FOR NEXT RESTART</button>
             ${state.netrunner.rtsp_restore_available && state.nrRtspSettings.baseline_available
               ? `<button class="secondary" id="nrRtspDefault" type="button"${disabled}>RESTORE DEFAULT</button>` : ''}
           </div>
@@ -506,14 +506,21 @@ function bindNetrunner() {
     const digest = state.nrRtspSettings?.digest;
     if (digest) updateRtsp('default', {digest});
   });
-  $('#nrRtspForm')?.addEventListener('submit', event => {
-    event.preventDefault();
-    if (!state.nrRtspSettings?.digest) return;
+  const rtspForm = $('#nrRtspForm');
+  const saveRtsp = () => {
+    if (!state.nrRtspSettings?.digest || !rtspForm.reportValidity()) return;
     updateRtsp('save', {
       digest: state.nrRtspSettings.digest,
       rtsp_br: Number(state.nrRtspDraft.rtsp_br),
       venc_gop: Number(state.nrRtspDraft.venc_gop),
     });
+  };
+  $('#nrRtspSave')?.addEventListener('click', saveRtsp);
+  rtspForm?.addEventListener('submit', event => event.preventDefault());
+  rtspForm?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
+    event.preventDefault();
+    saveRtsp();
   });
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
