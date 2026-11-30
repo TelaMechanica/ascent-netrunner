@@ -123,6 +123,9 @@ function netrunnerPanel() {
   } else {
     b += notice('No network connections were reported by the receiver.');
   }
+  if (d.network_read_only) {
+    return panel('NETWORK', b) + panel('VRX WI-FI', notice('Wi-Fi controls are unavailable in this view.'));
+  }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
 
