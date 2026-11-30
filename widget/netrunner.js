@@ -57,6 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
+  nrClientDisconnectResult: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -142,6 +143,13 @@ function netrunnerPanel() {
         details+=state.nrScan.length?nrScanTable(state.nrScan,false)
           :notice(state.nrScanNote||'No networks found.');
       }
+    }
+    if (d.client_disconnect_available) {
+      details += `<div class="toolbar"><button class="secondary" id="nrDisconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>DISCONNECT WI-FI CLIENT</button></div>`;
+    }
+    if (state.nrClientDisconnectResult) {
+      const result = state.nrClientDisconnectResult;
+      details += notice(result.text, result.ok ? '' : 'error');
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
       + notice('Wi-Fi configuration is unavailable in this view.'))
@@ -521,6 +529,26 @@ function bindNetrunner() {
     if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
     event.preventDefault();
     saveRtsp();
+  });
+  $('#nrDisconnectClient')?.addEventListener('click', async () => {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = 'Disconnecting the Wi-Fi client…';
+    state.nrClientDisconnectResult = null;
+    render();
+    let disconnected = false;
+    try {
+      const {ok, data} = await post('client/disconnect-session', {});
+      disconnected = ok && data.ok === true && data.state === 'DISCONNECTED';
+    } catch {
+      disconnected = false;
+    } finally {
+      state.netrunnerBusy = null;
+      state.nrClientDisconnectResult = disconnected
+        ? {ok: true, text: 'Wi-Fi client disconnected. The radio is still on.'}
+        : {ok: false, text: 'Could not confirm the Wi-Fi client disconnected. Refresh Network to check.'};
+      if (disconnected) reloadNetrunner();
+      render();
+    }
   });
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
