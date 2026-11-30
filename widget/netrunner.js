@@ -57,6 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
+  nrEmbeddedStartup: null, nrEmbeddedStartupBusy: false,
   nrEmbeddedAp: null, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
@@ -220,9 +221,26 @@ function netrunnerPanel() {
       const result = state.nrClientLinkResult;
       details += notice(result.text, result.ok ? '' : 'error');
     }
+    const startup = state.nrEmbeddedStartup;
+    const startupLabels = {absent: 'No saved policy', incomplete: 'Incomplete', unverified: 'Unverified'};
+    let startupPanel = '';
+    if (d.startup_policy_available) {
+      let body = `<div class="toolbar"><button class="secondary" id="nrReadStartupPolicy" type="button"
+        ${state.nrEmbeddedStartupBusy ? 'disabled' : ''}>READ STARTUP POLICY</button></div>`;
+      if (state.nrEmbeddedStartupBusy) body += '<p role="status">Reading saved Wi-Fi settings…</p>';
+      if (startup?.state === 'saved') {
+        const startupModes = {AP: 'Access point', CLIENT: 'Client', OFF: 'Off'};
+        body += kv('Saved mode', startupModes[startup.mode] || 'Unverified', false);
+      } else if (startup?.state === 'unavailable') {
+        body += notice('Could not read saved Wi-Fi settings.', 'error');
+      } else if (startup && Object.hasOwn(startupLabels,startup.state)) {
+        body += kv('Saved policy', startupLabels[startup.state], false);
+      }
+      startupPanel = panel('WI-FI STARTUP', body);
+    }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
       + ((d.client_join_available || apChannels.length) ? '' : notice('Wi-Fi configuration is unavailable in this view.')))
-      + (d.rtsp_settings_available ? nrRtspPanel() : '');
+      + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
@@ -662,6 +680,21 @@ function bindNetrunner() {
       }
     });
   }
+  $('#nrReadStartupPolicy')?.addEventListener('click', async () => {
+    if (state.nrEmbeddedStartupBusy) return;
+    state.nrEmbeddedStartupBusy = true;
+    state.nrEmbeddedStartup = null;
+    render();
+    try {
+      const {ok, data} = await post('startup/read-policy', {});
+      state.nrEmbeddedStartup = ok && data.ok === true ? data : {state: 'unavailable'};
+    } catch {
+      state.nrEmbeddedStartup = {state: 'unavailable'};
+    } finally {
+      state.nrEmbeddedStartupBusy = false;
+      render();
+    }
+  });
   $('#nrReadEmbeddedApChannels')?.addEventListener('click', async () => {
     if (state.netrunnerBusy) return;
     state.netrunnerBusy = 'Reading available AP channels…';
