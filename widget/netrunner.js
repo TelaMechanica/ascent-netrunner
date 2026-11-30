@@ -57,7 +57,7 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
-  nrClientDisconnectResult: null,
+  nrClientLinkResult: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -152,8 +152,11 @@ function netrunnerPanel() {
     if (d.client_disconnect_available) {
       details += `<div class="toolbar"><button class="secondary" id="nrDisconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>DISCONNECT WI-FI CLIENT</button></div>`;
     }
-    if (state.nrClientDisconnectResult) {
-      const result = state.nrClientDisconnectResult;
+    if (d.client_reconnect_available) {
+      details += `<div class="toolbar"><button class="secondary" id="nrReconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>RECONNECT WI-FI CLIENT</button></div>`;
+    }
+    if (state.nrClientLinkResult) {
+      const result = state.nrClientLinkResult;
       details += notice(result.text, result.ok ? '' : 'error');
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
@@ -535,26 +538,30 @@ function bindNetrunner() {
     event.preventDefault();
     saveRtsp();
   });
-  $('#nrDisconnectClient')?.addEventListener('click', async () => {
+  async function updateClientLink(reconnect) {
     if (state.netrunnerBusy) return;
-    state.netrunnerBusy = 'Disconnecting the Wi-Fi client…';
-    state.nrClientDisconnectResult = null;
+    state.netrunnerBusy = reconnect ? 'Reconnecting the Wi-Fi client…' : 'Disconnecting the Wi-Fi client…';
+    state.nrClientLinkResult = null;
     render();
-    let disconnected = false;
+    let confirmed = false;
     try {
-      const {ok, data} = await post('client/disconnect-session', {});
-      disconnected = ok && data.ok === true && data.state === 'DISCONNECTED';
+      const {ok, data} = await post(reconnect ? 'client/reconnect-session' : 'client/disconnect-session', {});
+      confirmed = ok && data.ok === true && data.state === (reconnect ? 'CONNECTED' : 'DISCONNECTED');
     } catch {
-      disconnected = false;
+      confirmed = false;
     } finally {
       state.netrunnerBusy = null;
-      state.nrClientDisconnectResult = disconnected
-        ? {ok: true, text: 'Wi-Fi client disconnected. The radio is still on.'}
-        : {ok: false, text: 'Could not confirm the Wi-Fi client disconnected. Refresh Network to check.'};
-      if (disconnected) reloadNetrunner();
+      const text = reconnect
+        ? (confirmed ? 'Wi-Fi client connected.' : 'Could not confirm the Wi-Fi client reconnected. Refresh Network to check.')
+        : (confirmed ? 'Wi-Fi client disconnected. The radio is still on.'
+          : 'Could not confirm the Wi-Fi client disconnected. Refresh Network to check.');
+      state.nrClientLinkResult = {ok: confirmed, text};
+      reloadNetrunner();
       render();
     }
-  });
+  }
+  $('#nrDisconnectClient')?.addEventListener('click', () => updateClientLink(false));
+  $('#nrReconnectClient')?.addEventListener('click', () => updateClientLink(true));
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
     reloadNetrunner();
