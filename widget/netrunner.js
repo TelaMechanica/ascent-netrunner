@@ -8,6 +8,10 @@
  */
 'use strict';
 
+if(window.parent!==window){
+  document.documentElement.dataset.embedded='true';
+}
+
 /* --- inlined shared helpers (from app.js) --------------------------------- */
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c =>
