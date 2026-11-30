@@ -265,9 +265,21 @@ function netrunnerPanel() {
       }
       startupPanel = panel('WI-FI STARTUP', body);
     }
+    const handoff = d.classic_phone_handoff;
+    let handoffPanel = '';
+    if (handoff) {
+      const sd = handoff.sd;
+      const supported = sd?.filesystem === 'vfat' || sd?.filesystem === 'exfat';
+      let body = kv('SD card', supported && sd.writable === true
+        ? 'Mounted · ' + (sd.filesystem === 'vfat' ? 'FAT32' : 'exFAT')
+        : supported && sd.writable === false ? 'Mounted read-only'
+        : sd?.mounted === false ? 'Insert a writable FAT32 or exFAT SD card' : 'Not observed', false);
+      body += kv('Stream setup', 'Not verified', false);
+      handoffPanel = panel('PHONE HANDOFF', body);
+    }
     return panel('NETWORK', b) + panel('VRX WI-FI', details
       + ((d.client_join_available || apChannels.length) ? '' : notice('Wi-Fi configuration is unavailable in this view.')))
-      + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
+      + handoffPanel + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
