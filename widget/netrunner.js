@@ -8,6 +8,10 @@
  */
 'use strict';
 
+if(window.parent!==window){
+  document.documentElement.dataset.embedded='true';
+}
+
 /* --- inlined shared helpers (from app.js) --------------------------------- */
 const $ = sel => document.querySelector(sel);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c =>
@@ -53,6 +57,9 @@ const state = {
   nrAsk: null, nrAskError: null, nrJoin: null, nrJoinError: null,
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
+  nrEmbeddedStartup: null, nrEmbeddedStartupBusy: false, nrStartupDraft: null, nrStartupSaveResult: null,
+  nrWifiSetupOpen: false, nrWifiSetupMode: null, nrWifiSetupError: null, nrEmbeddedAp: null, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
+  nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
 function invalidateNetrunnerRead() {
@@ -123,6 +130,188 @@ function netrunnerPanel() {
   } else {
     b += notice('No network connections were reported by the receiver.');
   }
+  if (d.network_read_only) {
+    const modes={AP:'ACCESS POINT',CLIENT:'CLIENT'};
+    const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:'NOT READ';
+    const wifi=d.observed_wifi||{};
+    let details=kv('Mode',mode,false);
+    if (d.observed_wifi_mode === 'CLIENT') {
+      const status = wifi.associated === true ? val('CONNECTED', 'okc')
+        : wifi.associated === false ? val('DISCONNECTED', 'muted') : val('NOT OBSERVED', 'muted');
+      details += kv('Client link', status, false);
+      if (wifi.associated === true) {
+        const wifiInterface = ifs.find(network => network.name === 'wlan0');
+        const ipv4 = (wifiInterface?.addresses || []).map(address => address.split('/')[0])
+          .filter(address => {
+            const octets = address.split('.');
+            return octets.length === 4 && octets.every(part => /^[0-9]{1,3}$/.test(part) && Number(part) <= 255)
+              && Number(octets[0]) !== 0 && Number(octets[0]) !== 127 && Number(octets[0]) < 224;
+          });
+        details += kv('Wi-Fi IPv4', ipv4.length ? ipv4.join(', ') : val('NOT OBSERVED', 'muted'), false);
+      }
+    }
+    if (d.observed_wifi_mode === 'AP') {
+      const count = wifi.associated_clients;
+      details += kv('Connected clients', Number.isInteger(count) && count >= 0
+        ? String(count) : val('NOT OBSERVED', 'muted'), false);
+    }
+    if(wifi.ssid)details+=kv('Network',wifi.ssid,false);
+    if(Number.isInteger(wifi.channel))details+=kv('Channel',String(wifi.channel),false);
+    if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
+    const canSetUpWifi = d.wifi_prepare_available || d.ap_channel_read_available || d.client_join_available || d.scan_available ||
+      d.client_disconnect_available || d.client_reconnect_available || d.ap_stop_available;
+    if (canSetUpWifi) {
+      details += `<div class="toolbar"><button class="secondary" id="nrWifiSetup" type="button"
+        aria-expanded="${state.nrWifiSetupOpen}"${state.netrunnerBusy ? ' disabled' : ''}>
+        ${state.nrWifiSetupOpen ? 'CLOSE WI-FI SETUP' : 'SET UP WI-FI'}</button></div>`;
+    } else {
+      details += notice('Wi-Fi setup is unavailable for this receiver.');
+    }
+    if (state.nrWifiSetupOpen) {
+      const busy = state.netrunnerBusy ? ' disabled' : '';
+      const clientAvailable = d.wifi_prepare_available || d.scan_available;
+      const apAvailable = d.wifi_prepare_available || d.ap_channel_read_available;
+      details += notice('Use a 2.4 GHz Wi-Fi network.');
+      details += `<div class="toolbar">
+        <button class="secondary" id="nrSetupClient" type="button"
+          aria-pressed="${state.nrWifiSetupMode === 'CLIENT'}"${clientAvailable ? busy : ' disabled'}>CLIENT · JOIN A NETWORK</button>
+        <button class="secondary" id="nrSetupAp" type="button"
+          aria-pressed="${state.nrWifiSetupMode === 'AP'}"${apAvailable ? busy : ' disabled'}>AP · CREATE AN ACCESS POINT</button>
+      </div>`;
+      if (state.netrunnerBusy) details += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
+      if (state.nrWifiSetupError) details += notice(state.nrWifiSetupError, 'error');
+      if (state.nrWifiSetupMode === 'CLIENT') {
+        if(d.scan_available){
+          details+=`<div class="toolbar"><button class="secondary" id="nrScan" type="button"${busy}>RESCAN NETWORKS</button></div>`;
+        }
+        if(Array.isArray(state.nrScan)){
+          details+=state.nrScan.length?nrScanTable(state.nrScan,!!d.client_join_available)
+            :notice(state.nrScanNote||'No 2.4 GHz networks found.');
+        }
+        if (d.client_disconnect_available) {
+          details += `<div class="toolbar"><button class="secondary" id="nrDisconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>DISCONNECT WI-FI CLIENT</button></div>`;
+        }
+        if (d.client_reconnect_available) {
+          details += `<div class="toolbar"><button class="secondary" id="nrReconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>RECONNECT WI-FI CLIENT</button></div>`;
+        }
+        if (d.client_join_available) {
+          const draft = state.nrClientJoin || {ssid: '', security: 'wpa2', hidden: false};
+          const disabled = state.netrunnerBusy ? ' disabled' : '';
+          details += `<form id="nrClientJoinForm">
+            <label>Network name <input id="nrClientJoinSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
+            <label>Security <select id="nrClientJoinSecurity" class="text-input"${disabled}>
+              <option value="wpa2"${draft.security === 'wpa2' ? ' selected' : ''}>WPA2 Personal</option>
+              <option value="open"${draft.security === 'open' ? ' selected' : ''}>Open</option>
+            </select></label>
+            <label id="nrClientJoinPasswordRow"${draft.security === 'open' ? ' hidden' : ''}>Passphrase
+              <input id="nrClientJoinPassword" class="text-input" type="password" autocomplete="off"
+                minlength="8" maxlength="63"${draft.security === 'open' ? ' disabled' : ' required' + disabled}></label>
+            <label><input id="nrClientJoinHidden" type="checkbox"${draft.hidden ? ' checked' : ''}${disabled}> Hidden network</label>
+            <button id="nrClientJoinGo" class="action" type="button"${disabled}>JOIN NETWORK</button>
+          </form>`;
+        }
+      }
+      if (state.nrWifiSetupMode === 'AP') {
+        const apChannels = (d.ap_start_available || d.ap_update_available) && Array.isArray(state.nrEmbeddedApChannels)
+          ? state.nrEmbeddedApChannels.filter(channel => Number.isInteger(channel) && channel >= 1 && channel <= 13) : [];
+        if (d.ap_channel_read_available) {
+          if (advancedOn() || state.nrEmbeddedApChannelError) details += `<div class="toolbar"><button class="secondary" id="nrReadEmbeddedApChannels"
+            type="button"${state.netrunnerBusy ? ' disabled' : ''}>READ AP CHANNELS</button></div>`;
+          if (advancedOn() && state.nrEmbeddedApChannels !== null) {
+            details += kv('Available AP channels', state.nrEmbeddedApChannels.join(', ') || 'None reported', false);
+          }
+          if (state.nrEmbeddedApChannelError) details += notice(state.nrEmbeddedApChannelError, 'error');
+        }
+        if (apChannels.length) {
+          const draft = state.nrEmbeddedAp || {ssid: d.observed_wifi_mode === 'AP' ? wifi.ssid || '' : '',
+                                               channel: apChannels.includes(wifi.channel) ? wifi.channel : apChannels[0]};
+          const disabled = state.netrunnerBusy ? ' disabled' : '';
+          details += `<form id="nrEmbeddedApForm">
+            <label>Network name <input id="nrEmbeddedApSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
+            <label>WPA2 passphrase <input id="nrEmbeddedApPassword" class="text-input" type="password"
+              autocomplete="off" minlength="8" maxlength="63" required${disabled}></label>
+            <label>Channel <select id="nrEmbeddedApChannel" class="text-input"${disabled}>
+              ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
+            </select></label>
+            <button id="nrEmbeddedApGo" class="action" type="button"${disabled}>
+              ${d.ap_update_available ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT'}
+            </button>
+          </form>`;
+        }
+        if (d.ap_stop_available) {
+          details += `<div class="toolbar"><button class="secondary" id="nrEmbeddedApStop" type="button"
+            ${state.netrunnerBusy ? 'disabled' : ''}>STOP ACCESS POINT</button></div>`;
+        }
+      }
+      if (state.nrClientLinkResult) {
+        const result = state.nrClientLinkResult;
+        details += notice(result.text, result.ok ? '' : 'error');
+      }
+    }
+    const startup = state.nrEmbeddedStartup;
+    const startupLabels = {absent: 'No saved policy', incomplete: 'Incomplete', unverified: 'Unverified'};
+    let startupPanel = '';
+    if (advancedOn() && d.startup_policy_available) {
+      let body = `<div class="toolbar"><button class="secondary" id="nrReadStartupPolicy" type="button"
+        ${state.nrEmbeddedStartupBusy ? 'disabled' : ''}>READ STARTUP POLICY</button></div>`;
+      if (state.nrEmbeddedStartupBusy) body += '<p role="status">Reading saved Wi-Fi settings…</p>';
+      if (startup?.state === 'saved') {
+        const startupModes = {AP: 'Access point', CLIENT: 'Client', OFF: 'Off'};
+        body += kv('Saved mode', startupModes[startup.mode] || 'Unverified', false);
+      } else if (startup?.state === 'unavailable') {
+        body += notice('Could not read saved Wi-Fi settings.', 'error');
+      } else if (startup && Object.hasOwn(startupLabels,startup.state)) {
+        body += kv('Saved policy', startupLabels[startup.state], false);
+      }
+      if (d.startup_policy_install_available && startup?.state === 'absent' && startup.install_ready === true) {
+        body += `<button class="action" id="nrInstallStartupPolicy" type="button"
+          ${state.nrEmbeddedStartupBusy ? 'disabled' : ''}>SET UP STARTUP POLICY</button>`;
+      }
+      if (d.startup_policy_save_available && startup?.state === 'saved') {
+        const draft = state.nrStartupDraft || {mode: startup.mode, ssid: '', channel: ''};
+        const disabled = state.nrEmbeddedStartupBusy ? ' disabled' : '';
+        const modeOptions = [['AP', 'Access point'], ['CLIENT', 'Client'], ['OFF', 'Off']];
+        const channels = state.nrEmbeddedApChannels || [];
+        body += `<form id="nrStartupPolicyForm">
+          <label>Mode after reboot <select id="nrStartupMode"${disabled}>
+            ${modeOptions.map(([value, label]) => `<option value="${value}"${draft.mode === value ? ' selected' : ''}>${label}</option>`).join('')}
+          </select></label>
+          ${draft.mode === 'OFF' ? '' : `<label>Network name <input id="nrStartupSsid" required value="${esc(draft.ssid)}"${disabled}></label>
+            <label>WPA2 passphrase <input id="nrStartupPassword" type="password" autocomplete="off" minlength="8" maxlength="63"
+              ${draft.mode === 'AP' ? ' required' : ' placeholder="Leave blank for an open network"'}${disabled}></label>`}
+          ${draft.mode === 'AP' ? `<label>Channel <select id="nrStartupChannel" required${disabled}>
+            <option value="">Choose a channel</option>
+            ${channels.map(channel => `<option value="${esc(channel)}"${String(channel) === draft.channel ? ' selected' : ''}>${esc(channel)}</option>`).join('')}
+          </select></label>` : ''}
+          <button class="action" id="nrSaveStartupPolicy" type="button"${disabled}>SAVE FOR NEXT REBOOT</button>
+        </form>`;
+      }
+      if (state.nrStartupSaveResult) {
+        const result = state.nrStartupSaveResult;
+        body += notice(result.text, result.ok ? '' : 'error');
+      }
+      startupPanel = panel('WI-FI STARTUP', body);
+    }
+    const handoff = d.classic_phone_handoff;
+    let handoffPanel = '';
+    if (handoff) {
+      const sd = handoff.sd;
+      const supported = sd?.filesystem === 'vfat' || sd?.filesystem === 'exfat';
+      let body = kv('SD card', supported && sd.writable === true
+        ? 'Mounted · ' + (sd.filesystem === 'vfat' ? 'FAT32' : 'exFAT')
+        : supported && sd.writable === false ? 'Mounted read-only'
+        : sd?.mounted === false ? 'Insert a writable FAT32 or exFAT SD card' : 'Not observed', false);
+      const profiles = {spectator60: '60 fps spectator profile', stock: 'Stock receiver stream'};
+      const profile = Object.hasOwn(profiles, handoff.running_profile) ? profiles[handoff.running_profile] : 'Not verified';
+      body += kv('Running stream', profile, false);
+      const assets = {verified: 'Verified', absent: 'Not installed', unverified: 'Not verified'};
+      body += kv('Wi-Fi files', Object.hasOwn(assets, handoff.wifi_assets)
+        ? assets[handoff.wifi_assets] : 'Not observed', false);
+      handoffPanel = panel('PHONE HANDOFF', body);
+    }
+    return panel('NETWORK', b) + panel('VRX WI-FI', details)
+      + handoffPanel + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
+  }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
 
@@ -145,18 +334,50 @@ function netrunnerUsbHandoffPanel(d) {
 
 /* --- RTSP server encoding (separate subsystem in AC+) --------------------- */
 function nrRtspPanel() {
+  if (state.netrunner?.rtsp_settings_available) {
+    let body = `<div class="toolbar"><button class="secondary" id="nrRtspRead"${state.nrRtspBusy ? ' disabled' : ''}>READ SETTINGS</button></div>`;
+    if (state.nrRtspBusy) body += `<p role="status">${state.nrRtspBusy === 'save'
+      ? 'Saving encoder settings…' : state.nrRtspBusy === 'default'
+        ? 'Restoring encoder settings…' : 'Reading saved encoder settings…'}</p>`;
+    if (state.nrRtspResult) body += notice(state.nrRtspResult);
+    if (state.nrRtspError) body += notice(state.nrRtspError, 'error');
+    const fields = state.nrRtspSettings?.fields;
+    if (fields) {
+      const setting = field => String(field.startup_value)
+        + (field.valid ? '' : field.present ? ' (firmware default, saved value invalid)' : ' (firmware default)');
+      body += kv('RTSP bitrate (×1024 bit/s)', setting(fields.rtsp_br), false)
+        + kv('Shared GOP / keyframe interval (frames)', setting(fields.venc_gop), false)
+        + kv('Running encoder', 'Not observed', false);
+      if (state.netrunner.rtsp_save_available && state.nrRtspDraft) {
+        const disabled = state.nrRtspBusy ? ' disabled' : '';
+        const draft = state.nrRtspDraft;
+        body += `<form id="nrRtspForm">
+          <label>RTSP bitrate (×1024 bit/s) <input id="nrRtspBitrate" class="text-input" type="number"
+            min="1024" max="51200" step="1" required value="${esc(draft.rtsp_br)}"${disabled}></label>
+          <label>Shared GOP / keyframe interval (frames) <input id="nrRtspGop" class="text-input" type="number"
+            min="10" max="120" step="1" required value="${esc(draft.venc_gop)}"${disabled}></label>
+          <div class="toolbar"><button class="action" id="nrRtspSave" type="button"${disabled}>SAVE FOR NEXT RESTART</button>
+            ${state.netrunner.rtsp_restore_available && state.nrRtspSettings.baseline_available
+              ? `<button class="secondary" id="nrRtspDefault" type="button"${disabled}>RESTORE DEFAULT</button>` : ''}
+          </div>
+        </form>`;
+      }
+    }
+    return panel('RTSP SERVER ENCODING', body);
+  }
   return panel('RTSP SERVER ENCODING',
     notice('RTSP server encoding is part of the integrated application and is not '
       + 'exposed by the standalone Netrunner widget.'));
 }
 
 /* --- VRX Wi-Fi ------------------------------------------------------------ */
-function nrScanTable(rows) {
-  return `<table><thead><tr><th>NETWORK</th><th>SIGNAL</th><th>SECURITY</th><th></th></tr></thead><tbody>`
+function nrScanTable(rows, selectable=true) {
+  return `<table><thead><tr><th>NETWORK</th><th>SIGNAL</th><th>SECURITY</th>${selectable?'<th></th>':''}</tr></thead><tbody>`
     + rows.map(n => `<tr><td>${n.hidden ? `<span class="muted">(hidden) ${esc(n.bssid)}</span>` : esc(n.ssid)}</td>`
       + `<td>${n.signal === null ? '—' : esc(String(n.signal)) + ' dBm'}</td>`
       + `<td>${n.secured ? 'WPA2' : valText(val('OPEN', 'warnc'))}</td>`
-      + `<td>${n.hidden ? '' : `<button class="secondary" data-nr-join="${esc(n.ssid)}" data-nr-secured="${n.secured ? '1' : '0'}">USE</button>`}</td></tr>`).join('')
+      + (selectable?`<td>${n.hidden ? '' : `<button class="secondary" data-nr-join="${esc(n.ssid)}" data-nr-secured="${n.secured ? '1' : '0'}">USE</button>`}</td>`:'')
+      + '</tr>').join('')
     + `</tbody></table>`;
 }
 
@@ -406,6 +627,314 @@ async function updateNetrunnerStartup(applyNow) {
 
 /* --- binding -------------------------------------------------------------- */
 function bindNetrunner() {
+  async function updateRtsp(action, body) {
+    if (state.nrRtspBusy) return;
+    state.nrRtspBusy = action;
+    state.nrRtspError = null;
+    state.nrRtspResult = null;
+    render();
+    try {
+      const { ok, data } = await post('rtsp-encoding/' + action, body);
+      if (!ok || data.ok !== true || !data.fields?.rtsp_br || !data.fields?.venc_gop) {
+        state.nrRtspError = data.message || 'Could not confirm encoder settings. Read Settings before trying again.';
+        state.nrRtspSettings = null;
+        state.nrRtspDraft = null;
+      } else {
+        state.nrRtspSettings = data;
+        state.nrRtspDraft = Object.fromEntries(Object.entries(data.fields)
+          .map(([name, field]) => [name, field.startup_value]));
+        if (action === 'save') state.nrRtspResult = data.changed
+          ? 'Settings saved. They take effect after the receiver restarts.'
+          : 'Settings already saved.';
+        if (action === 'default') state.nrRtspResult = data.changed
+          ? 'Original settings restored. They take effect after the receiver restarts.'
+          : 'Original settings already saved.';
+      }
+    } catch {
+      state.nrRtspError = 'Could not confirm encoder settings. Read Settings before trying again.';
+      state.nrRtspSettings = null;
+      state.nrRtspDraft = null;
+    } finally {
+      state.nrRtspBusy = null;
+      render();
+    }
+  }
+
+  $('#nrRtspRead')?.addEventListener('click', () => updateRtsp('read', {}));
+  $('#nrRtspBitrate')?.addEventListener('input', event => {
+    state.nrRtspDraft.rtsp_br = event.target.value;
+  });
+  $('#nrRtspGop')?.addEventListener('input', event => {
+    state.nrRtspDraft.venc_gop = event.target.value;
+  });
+  $('#nrRtspDefault')?.addEventListener('click', () => {
+    const digest = state.nrRtspSettings?.digest;
+    if (digest) updateRtsp('default', {digest});
+  });
+  const rtspForm = $('#nrRtspForm');
+  const saveRtsp = () => {
+    if (!state.nrRtspSettings?.digest || !rtspForm.reportValidity()) return;
+    updateRtsp('save', {
+      digest: state.nrRtspSettings.digest,
+      rtsp_br: Number(state.nrRtspDraft.rtsp_br),
+      venc_gop: Number(state.nrRtspDraft.venc_gop),
+    });
+  };
+  $('#nrRtspSave')?.addEventListener('click', saveRtsp);
+  rtspForm?.addEventListener('submit', event => event.preventDefault());
+  rtspForm?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.target.tagName !== 'INPUT') return;
+    event.preventDefault();
+    saveRtsp();
+  });
+  async function updateClientLink(reconnect) {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = reconnect ? 'Reconnecting the Wi-Fi client…' : 'Disconnecting the Wi-Fi client…';
+    state.nrClientLinkResult = null;
+    render();
+    let confirmed = false;
+    try {
+      const {ok, data} = await post(reconnect ? 'client/reconnect-session' : 'client/disconnect-session', {});
+      confirmed = ok && data.ok === true && data.state === (reconnect ? 'CONNECTED' : 'DISCONNECTED');
+    } catch {
+      confirmed = false;
+    } finally {
+      state.netrunnerBusy = null;
+      const text = reconnect
+        ? (confirmed ? 'Wi-Fi client connected.' : 'Could not confirm the Wi-Fi client reconnected. Refresh Network to check.')
+        : (confirmed ? 'Wi-Fi client disconnected. The radio is still on.'
+          : 'Could not confirm the Wi-Fi client disconnected. Refresh Network to check.');
+      state.nrClientLinkResult = {ok: confirmed, text};
+      reloadNetrunner();
+      render();
+    }
+  }
+  $('#nrDisconnectClient')?.addEventListener('click', () => updateClientLink(false));
+  $('#nrReconnectClient')?.addEventListener('click', () => updateClientLink(true));
+  const joinForm = $('#nrClientJoinForm');
+  if (joinForm) {
+    const ssid = $('#nrClientJoinSsid'), security = $('#nrClientJoinSecurity');
+    const password = $('#nrClientJoinPassword'), hidden = $('#nrClientJoinHidden');
+    const remember = () => {
+      state.nrClientJoin = {ssid: ssid.value, security: security.value, hidden: hidden.checked};
+    };
+    joinForm.addEventListener('input', remember);
+    security.addEventListener('change', () => {
+      const open = security.value === 'open';
+      $('#nrClientJoinPasswordRow').hidden = open;
+      password.disabled = open;
+      password.required = !open;
+      if (open) password.value = '';
+    });
+    joinForm.addEventListener('submit', event => event.preventDefault());
+    $('#nrClientJoinGo').addEventListener('click', async () => {
+      if (state.netrunnerBusy || !joinForm.reportValidity()) return;
+      remember();
+      const request = {...state.nrClientJoin, passphrase: password.disabled ? '' : password.value};
+      password.value = '';
+      state.netrunnerBusy = 'Joining the Wi-Fi network…';
+      state.nrClientLinkResult = null;
+      render();
+      try {
+        const {ok, data} = await post('client/join-session', request);
+        const joined = ok && data.ok === true && data.state === 'CONNECTED';
+        state.nrClientLinkResult = {ok: joined, text: joined ? 'Wi-Fi client associated. Check Wi-Fi IPv4 for its address.'
+          : data.message || 'Could not confirm the network joined. Refresh Network to check.'};
+      } catch {
+        state.nrClientLinkResult = {ok: false, text: 'Could not confirm the network joined. Refresh Network to check.'};
+      } finally {
+        request.passphrase = '';
+        state.netrunnerBusy = null;
+        reloadNetrunner();
+        render();
+      }
+    });
+  }
+  $('#nrReadStartupPolicy')?.addEventListener('click', async () => {
+    if (state.nrEmbeddedStartupBusy) return;
+    state.nrEmbeddedStartupBusy = true;
+    state.nrEmbeddedStartup = null;
+    render();
+    try {
+      const {ok, data} = await post('startup/read-policy', {});
+      state.nrEmbeddedStartup = ok && data.ok === true ? data : {state: 'unavailable'};
+    } catch {
+      state.nrEmbeddedStartup = {state: 'unavailable'};
+    } finally {
+      state.nrEmbeddedStartupBusy = false;
+      render();
+    }
+  });
+  $('#nrInstallStartupPolicy')?.addEventListener('click', async () => {
+    if (state.nrEmbeddedStartupBusy) return;
+    state.nrEmbeddedStartupBusy = true;
+    state.nrStartupSaveResult = null;
+    render();
+    const fallback = 'Could not confirm startup setup. Read Startup Policy to check.';
+    try {
+      const {ok, data} = await post('startup/install-policy', {});
+      const installed = ok && data.ok === true && data.state === 'saved' && data.mode === 'OFF';
+      if (installed) state.nrEmbeddedStartup = data;
+      state.nrStartupSaveResult = {ok: installed, text: installed ? 'Startup policy set up. Saved mode is Off.'
+        : data.message || fallback};
+    } catch {
+      state.nrStartupSaveResult = {ok: false, text: fallback};
+    } finally {
+      state.nrEmbeddedStartupBusy = false;
+      render();
+    }
+  });
+  const startupForm = $('#nrStartupPolicyForm');
+  if (startupForm) {
+    const mode = $('#nrStartupMode'), ssid = $('#nrStartupSsid'), password = $('#nrStartupPassword');
+    const channel = $('#nrStartupChannel');
+    const remember = () => {
+      state.nrStartupDraft = {mode: mode.value, ssid: ssid?.value || '', channel: channel?.value || ''};
+    };
+    startupForm.addEventListener('input', remember);
+    startupForm.addEventListener('submit', event => event.preventDefault());
+    mode.addEventListener('change', () => { remember(); render(); });
+    $('#nrSaveStartupPolicy').addEventListener('click', async () => {
+      if (state.nrEmbeddedStartupBusy || !startupForm.reportValidity()) return;
+      remember();
+      const selected = state.nrStartupDraft;
+      const request = {mode: selected.mode, ssid: selected.mode === 'OFF' ? '' : selected.ssid,
+        passphrase: password?.value || '', channel: selected.mode === 'AP' ? Number(selected.channel) : null};
+      if (password) password.value = '';
+      state.nrEmbeddedStartupBusy = true;
+      state.nrStartupSaveResult = null;
+      render();
+      const fallback = 'Could not confirm startup settings were saved. Read Startup Policy to check.';
+      try {
+        const {ok, data} = await post('startup/save-policy', request);
+        const saved = ok && data.ok === true && data.state === 'saved' && data.mode === request.mode;
+        if (saved) state.nrEmbeddedStartup = data;
+        state.nrStartupSaveResult = {ok: saved, text: saved ? 'Wi-Fi startup settings saved for next reboot.' : data.message || fallback};
+      } catch {
+        state.nrStartupSaveResult = {ok: false, text: fallback};
+      } finally {
+        request.passphrase = '';
+        state.nrEmbeddedStartupBusy = false;
+        render();
+      }
+    });
+  }
+  const readApChannels = async () => {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = 'Reading available AP channels…';
+    state.nrEmbeddedApChannels = null;
+    state.nrEmbeddedApChannelError = null;
+    render();
+    try {
+      const {ok, data} = await post('ap/read-channels', {});
+      if (!ok || data.ok !== true || !Array.isArray(data.channels)) throw new Error('AP channels unavailable');
+      state.nrEmbeddedApChannels = data.channels;
+    } catch {
+      state.nrEmbeddedApChannelError = 'Could not read available AP channels.';
+    } finally {
+      state.netrunnerBusy = null;
+      render();
+    }
+  };
+  $('#nrReadEmbeddedApChannels')?.addEventListener('click', readApChannels);
+  $('#nrWifiSetup')?.addEventListener('click', () => {
+    state.nrWifiSetupOpen = !state.nrWifiSetupOpen;
+    render();
+  });
+  const startWifiSetup = async mode => {
+    if (state.netrunnerBusy) return;
+    const d = state.netrunner;
+    state.nrWifiSetupMode = mode;
+    state.nrWifiSetupError = null;
+    state.nrEmbeddedApChannelError = null;
+    state.nrScan = null;
+    state.netrunnerBusy = 'Preparing Wi-Fi…';
+    render();
+    try {
+      if (d.wifi_prepare_available && !(mode === 'CLIENT' && d.scan_available) &&
+          !(mode === 'AP' && d.observed_wifi_mode === 'AP')) {
+        const {ok, data} = await post('wifi/prepare', {mode});
+        if (!ok || data.ok !== true || data.mode !== mode) {
+          state.nrWifiSetupError = data.message || 'Could not prepare the receiver Wi-Fi radio.';
+          return;
+        }
+      }
+      if (mode === 'CLIENT') {
+        state.netrunnerBusy = 'Scanning for 2.4 GHz networks…';
+        render();
+        const {ok, data} = await post('scan', {});
+        if (!ok || data.ok !== true || !Array.isArray(data.networks)) {
+          state.nrWifiSetupError = data.message || 'Could not scan for nearby Wi-Fi networks.';
+          return;
+        }
+        state.nrScan = data.networks.filter(row => row.frequency >= 2400 && row.frequency < 2500);
+        state.nrScanNote = null;
+        await reloadNetrunner();
+      } else {
+        state.netrunnerBusy = null;
+        await readApChannels();
+      }
+    } catch {
+      state.nrWifiSetupError = 'The Wi-Fi setup did not complete.';
+    } finally {
+      state.netrunnerBusy = null;
+      render();
+    }
+  };
+  $('#nrSetupClient')?.addEventListener('click', () => void startWifiSetup('CLIENT'));
+  $('#nrSetupAp')?.addEventListener('click', () => void startWifiSetup('AP'));
+  $('#nrEmbeddedApStop')?.addEventListener('click', async () => {
+    if (state.netrunnerBusy) return;
+    state.netrunnerBusy = 'Stopping the access point…';
+    state.nrClientLinkResult = null;
+    render();
+    const fallback = 'Could not confirm the access point stopped. Refresh Network to check.';
+    try {
+      const {ok, data} = await post('ap/stop-session', {});
+      const stopped = ok && data.ok === true && data.state === 'STOPPED';
+      state.nrClientLinkResult = {ok: stopped, text: stopped ? 'Access point stopped.' : data.message || fallback};
+    } catch {
+      state.nrClientLinkResult = {ok: false, text: fallback};
+    } finally {
+      state.netrunnerBusy = null;
+      reloadNetrunner();
+      render();
+    }
+  });
+  const apForm = $('#nrEmbeddedApForm');
+  if (apForm) {
+    const ssid = $('#nrEmbeddedApSsid'), channel = $('#nrEmbeddedApChannel');
+    const password = $('#nrEmbeddedApPassword');
+    const remember = () => { state.nrEmbeddedAp = {ssid: ssid.value, channel: Number(channel.value)}; };
+    apForm.addEventListener('input', remember);
+    apForm.addEventListener('submit', event => event.preventDefault());
+    $('#nrEmbeddedApGo').addEventListener('click', async () => {
+      if (state.netrunnerBusy || !apForm.reportValidity()) return;
+      remember();
+      const request = {...state.nrEmbeddedAp, passphrase: password.value};
+      password.value = '';
+      const updating = state.netrunner?.ap_update_available === true;
+      const action = updating ? 'update-session' : 'configure-session';
+      const fallback = updating ? 'Could not confirm the access point update. Refresh Network to check.'
+        : 'Could not confirm the access point started. Refresh Network to check.';
+      state.netrunnerBusy = updating ? 'Updating the access point…' : 'Starting the access point…';
+      state.nrClientLinkResult = null;
+      render();
+      try {
+        const {ok, data} = await post('ap/' + action, request);
+        const active = ok && data.ok === true && data.state === 'AP';
+        state.nrClientLinkResult = {ok: active, text: active ? (updating ? 'Access point updated.' : 'Access point active.')
+          : data.message || fallback};
+      } catch {
+        state.nrClientLinkResult = {ok: false, text: fallback};
+      } finally {
+        request.passphrase = '';
+        state.netrunnerBusy = null;
+        reloadNetrunner();
+        render();
+      }
+    });
+  }
   $('#nrRefresh')?.addEventListener('click', () => {
     if (state.netrunnerBusy) return;
     reloadNetrunner();
@@ -467,10 +996,19 @@ function bindNetrunner() {
   };
   $('#nrFwdOn')?.addEventListener('click', () => fwd(true));
   $('#nrFwdOff')?.addEventListener('click', () => fwd(false));
-  $('#nrScan')?.addEventListener('click', () => netrunnerSimple('scan', 'Listening…', { reload: false }));
+  $('#nrScan')?.addEventListener('click', () => {
+    if (state.netrunner?.network_read_only) void startWifiSetup('CLIENT');
+    else netrunnerSimple('scan', 'Listening…', {reload: false});
+  });
   $('#nrToolsInstall')?.addEventListener('click', () => netrunnerSimple('tools/install', 'Installing Netrunner software…'));
   (document.querySelectorAll('[data-nr-join]') || []).forEach(btn => {
     btn.onclick = () => {
+      if (state.netrunner?.network_read_only) {
+        state.nrClientJoin = {ssid: btn.dataset.nrJoin, security: btn.dataset.nrSecured === '0' ? 'open' : 'wpa2', hidden: false};
+        render();
+        ($('#nrClientJoinPassword')?.disabled ? $('#nrClientJoinGo') : $('#nrClientJoinPassword'))?.focus();
+        return;
+      }
       state.nrJoin = Object.assign({}, state.nrJoin, { ssid: btn.dataset.nrJoin, open: btn.dataset.nrSecured === '0' });
       const u = state.nrUi || (state.nrUi = {}); u.radio = 'on'; u.mode = 'CLIENT';
       state.nrJoinError = null; render(); $('#nrJoinPsk')?.focus();
@@ -505,4 +1043,32 @@ viewTheme?.addEventListener('change', () => {
 $('#advanced')?.addEventListener('change', () => render());
 
 render();
-setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot) reloadNetrunner(); }, 15000);
+setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
+    && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
+    && !$('#nrEmbeddedApPassword')?.value && !$('#nrStartupPolicyForm')?.contains(document.activeElement)
+    && !$('#nrStartupPassword')?.value) reloadNetrunner(); }, 15000);
+
+// An embedded view follows the desktop shell's presentation preferences.
+{
+  const origin = document.referrer.match(/^http:\/\/127[.]0[.]0[.]1:[0-9]{1,5}(?=\/|$)/)?.[0];
+  if (window.parent !== window && origin) {
+    document.documentElement.dataset.embedded = 'true';
+    window.addEventListener('message', event => {
+      if (event.source !== window.parent || event.origin !== origin) return;
+      const context = event.data;
+      if (context?.type !== 'ascent:widget:presentation' ||
+          !['day', 'night'].includes(context.theme) || typeof context.advanced !== 'boolean') return;
+      const theme = document.querySelector('#view-theme');
+      const value = context.theme === 'day' ? 'day' : 'night';
+      if (theme && theme.value !== value) {
+        theme.value = value;
+        theme.dispatchEvent(new Event('change'));
+      }
+      const advanced = document.querySelector('#advanced');
+      if (advanced && advanced.checked !== context.advanced) {
+        advanced.checked = context.advanced;
+        advanced.dispatchEvent(new Event('change'));
+      }
+    });
+  }
+}
