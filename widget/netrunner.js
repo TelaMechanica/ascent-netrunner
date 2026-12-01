@@ -101,6 +101,14 @@ async function reloadNetrunner() {
   }
 }
 
+function wifiOperation(status, id, legacy) {
+  const contract = status.runtime_capabilities;
+  if (!contract) return legacy === true;
+  return contract.schema === 'ascent.widget.runtime-capabilities.v1' &&
+    !!contract.receiver_session?.receiver_id && !!contract.receiver_session?.boot_id &&
+    contract.operations?.[id]?.available === true;
+}
+
 /* --- NETWORK + top-level page --------------------------------------------- */
 function netrunnerPanel() {
   const d = state.netrunner;
@@ -169,8 +177,10 @@ function netrunnerPanel() {
     }
     if (state.nrWifiSetupOpen) {
       const busy = state.netrunnerBusy ? ' disabled' : '';
-      const clientAvailable = d.wifi_prepare_available || d.scan_available;
-      const apAvailable = d.wifi_prepare_available || d.ap_channel_read_available;
+      const clientAvailable = wifiOperation(d, 'wifi.client.prepare', d.wifi_prepare_available) ||
+        wifiOperation(d, 'wifi.client.scan', d.scan_available);
+      const apAvailable = wifiOperation(d, 'wifi.ap.channels', d.ap_channel_read_available) &&
+        (d.observed_wifi_mode === 'AP' || wifiOperation(d, 'wifi.ap.prepare', d.wifi_prepare_available));
       details += notice('Use a 2.4 GHz Wi-Fi network.');
       details += `<div class="toolbar">
         <button class="secondary" id="nrSetupClient" type="button"
@@ -181,7 +191,7 @@ function netrunnerPanel() {
       if (state.netrunnerBusy) details += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
       if (state.nrWifiSetupError) details += notice(state.nrWifiSetupError, 'error');
       if (state.nrWifiSetupMode === 'CLIENT') {
-        if(d.scan_available){
+        if(wifiOperation(d, 'wifi.client.scan', d.scan_available)){
           details+=`<div class="toolbar"><button class="secondary" id="nrScan" type="button"${busy}>RESCAN NETWORKS</button></div>`;
         }
         if(Array.isArray(state.nrScan)){
@@ -194,7 +204,7 @@ function netrunnerPanel() {
         if (d.client_reconnect_available) {
           details += `<div class="toolbar"><button class="secondary" id="nrReconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>RECONNECT WI-FI CLIENT</button></div>`;
         }
-        if (d.client_join_available) {
+        if (wifiOperation(d, 'wifi.client.join', d.client_join_available)) {
           const draft = state.nrClientJoin || {ssid: '', security: 'wpa2', hidden: false};
           const disabled = state.netrunnerBusy ? ' disabled' : '';
           details += `<form id="nrClientJoinForm">
@@ -212,9 +222,10 @@ function netrunnerPanel() {
         }
       }
       if (state.nrWifiSetupMode === 'AP') {
-        const apChannels = (d.ap_start_available || d.ap_update_available) && Array.isArray(state.nrEmbeddedApChannels)
+        const apChannels = (wifiOperation(d, 'wifi.ap.start', d.ap_start_available) ||
+          wifiOperation(d, 'wifi.ap.update', d.ap_update_available)) && Array.isArray(state.nrEmbeddedApChannels)
           ? state.nrEmbeddedApChannels.filter(channel => Number.isInteger(channel) && channel >= 1 && channel <= 13) : [];
-        if (d.ap_channel_read_available) {
+        if (wifiOperation(d, 'wifi.ap.channels', d.ap_channel_read_available)) {
           if (advancedOn() || state.nrEmbeddedApChannelError) details += `<div class="toolbar"><button class="secondary" id="nrReadEmbeddedApChannels"
             type="button"${state.netrunnerBusy ? ' disabled' : ''}>READ AP CHANNELS</button></div>`;
           if (advancedOn() && state.nrEmbeddedApChannels !== null) {
@@ -240,7 +251,7 @@ function netrunnerPanel() {
             </button>
           </form>`;
         }
-        if (d.ap_stop_available) {
+        if (wifiOperation(d, 'wifi.ap.stop', d.ap_stop_available)) {
           details += `<div class="toolbar"><button class="secondary" id="nrEmbeddedApStop" type="button"
             ${state.netrunnerBusy ? 'disabled' : ''}>STOP ACCESS POINT</button></div>`;
         }
@@ -855,7 +866,9 @@ function bindNetrunner() {
     state.netrunnerBusy = 'Preparing Wi-Fi…';
     render();
     try {
-      if (d.wifi_prepare_available && !(mode === 'CLIENT' && d.scan_available) &&
+      const prepareOperation = mode === 'CLIENT' ? 'wifi.client.prepare' : 'wifi.ap.prepare';
+      if (wifiOperation(d, prepareOperation, d.wifi_prepare_available) &&
+          !(mode === 'CLIENT' && wifiOperation(d, 'wifi.client.scan', d.scan_available)) &&
           !(mode === 'AP' && d.observed_wifi_mode === 'AP')) {
         const {ok, data} = await post('wifi/prepare', {mode});
         if (!ok || data.ok !== true || data.mode !== mode) {

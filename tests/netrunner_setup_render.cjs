@@ -41,6 +41,15 @@ function widget() {
 }
 
 (async () => {
+  const unbound = widget();
+  unbound.run(`state.netrunner.runtime_capabilities = {
+    schema: 'ascent.widget.runtime-capabilities.v1', receiver_session: null,
+    operations: {'wifi.client.prepare': {available: true}}
+  };`);
+  unbound.handlers['#nrWifiSetup']();
+  assert.match(unbound.run('netrunnerPanel()'), /aria-pressed="false" disabled>CLIENT/);
+  assert.match(unbound.run('netrunnerPanel()'), /aria-pressed="false" disabled>AP/);
+
   const client = widget();
   assert.match(client.run('netrunnerPanel()'), /SET UP WI-FI/);
   client.handlers['#nrWifiSetup']();
