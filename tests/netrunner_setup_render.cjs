@@ -24,7 +24,8 @@ function widget() {
     render = () => {};
     reloadNetrunner = async () => {};
     state.netrunner = {reachable: true, network_read_only: true, observed: {interfaces: []},
-      wifi_prepare_available: true, ap_channel_read_available: true, ap_start_available: true};
+      wifi_prepare_available: true, ap_channel_read_available: true, ap_start_available: true,
+      device_name:'Ascent_VRX_max_WF', serial_number:'FIXTURE'};
     post = async (route, body) => {
       calls.push([route, body?.mode ?? null]);
       if (route === 'wifi/prepare') return {ok: !state.failPrepare, data: {ok: !state.failPrepare, mode: body.mode}};
@@ -60,6 +61,9 @@ function widget() {
   assert.deepEqual(JSON.parse(JSON.stringify(ap.calls)), [['wifi/prepare', 'AP'], ['ap/read-channels', null]]);
   const apSetup = ap.run('netrunnerPanel()');
   assert.match(apSetup, /TURN ON ACCESS POINT/);
+  assert.match(apSetup, /ASCENT-VRX-MAX-WF-FIXTURE/);
+  assert.match(apSetup, /value="12345678"/);
+  assert.match(apSetup, /<option value="6" selected/);
   assert.doesNotMatch(apSetup, /<option value="36"/);
 
   const failed = widget();

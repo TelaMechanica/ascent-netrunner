@@ -223,13 +223,15 @@ function netrunnerPanel() {
           if (state.nrEmbeddedApChannelError) details += notice(state.nrEmbeddedApChannelError, 'error');
         }
         if (apChannels.length) {
-          const draft = state.nrEmbeddedAp || {ssid: d.observed_wifi_mode === 'AP' ? wifi.ssid || '' : '',
-                                               channel: apChannels.includes(wifi.channel) ? wifi.channel : apChannels[0]};
+          const draft = state.nrEmbeddedAp || {ssid: d.observed_wifi_mode === 'AP' ? wifi.ssid || netrunnerDefaultSsid() : netrunnerDefaultSsid(),
+                                               channel: apChannels.includes(wifi.channel) ? wifi.channel :
+                                                 apChannels.includes(6) ? 6 : apChannels[0]};
           const disabled = state.netrunnerBusy ? ' disabled' : '';
           details += `<form id="nrEmbeddedApForm">
             <label>Network name <input id="nrEmbeddedApSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
             <label>WPA2 passphrase <input id="nrEmbeddedApPassword" class="text-input" type="password"
-              autocomplete="off" minlength="8" maxlength="63" required${disabled}></label>
+              autocomplete="off" minlength="8" maxlength="63" required
+              value="${d.observed_wifi_mode === 'AP' ? '' : '12345678'}"${disabled}></label>
             <label>Channel <select id="nrEmbeddedApChannel" class="text-input"${disabled}>
               ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
             </select></label>
@@ -391,8 +393,10 @@ function nrUi(w) {
 }
 
 function netrunnerDefaultSsid() {
-  const n = (state.netrunner || {}).device_name || 'ASCENT';
-  return String(n).replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 32);
+  const {device_name = 'ASCENT', serial_number} = state.netrunner || {};
+  const serial = String(serial_number || '').replace(/[^A-Za-z0-9]/g, '').slice(-12);
+  const suffix = serial ? '-' + serial : '';
+  return String(device_name).replace(/[^A-Za-z0-9]+/g, '-').toUpperCase().slice(0, 32 - suffix.length) + suffix;
 }
 
 function netrunnerWifiPanel(d) {
