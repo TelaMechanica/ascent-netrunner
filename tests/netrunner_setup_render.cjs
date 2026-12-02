@@ -50,6 +50,24 @@ function widget() {
   assert.match(unbound.run('netrunnerPanel()'), /aria-pressed="false" disabled>CLIENT/);
   assert.match(unbound.run('netrunnerPanel()'), /aria-pressed="false" disabled>AP/);
 
+  const connected = widget();
+  connected.handlers['#nrWifiSetup']();
+  connected.run(`
+    state.nrWifiSetupMode = 'CLIENT';
+    state.netrunner.observed_wifi_mode = 'CLIENT';
+    state.netrunner.client_disconnect_available = true;
+    state.netrunner.client_reconnect_available = true;
+    state.netrunner.runtime_capabilities = {
+      schema: 'ascent.widget.runtime-capabilities.v1',
+      receiver_session: {receiver_id: 'fixture', boot_id: 'boot'},
+      operations: {'wifi.client.disconnect': {available: true}}
+    };
+  `);
+  assert.match(connected.run('netrunnerPanel()'), /DISCONNECT WI-FI CLIENT/);
+  assert.doesNotMatch(connected.run('netrunnerPanel()'), /RECONNECT WI-FI CLIENT/);
+  connected.run('state.netrunner.runtime_capabilities.receiver_session.boot_id = null');
+  assert.doesNotMatch(connected.run('netrunnerPanel()'), /DISCONNECT WI-FI CLIENT/);
+
   const client = widget();
   assert.match(client.run('netrunnerPanel()'), /SET UP WI-FI/);
   client.handlers['#nrWifiSetup']();

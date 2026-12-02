@@ -195,13 +195,13 @@ function netrunnerPanel() {
           details+=`<div class="toolbar"><button class="secondary" id="nrScan" type="button"${busy}>RESCAN NETWORKS</button></div>`;
         }
         if(Array.isArray(state.nrScan)){
-          details+=state.nrScan.length?nrScanTable(state.nrScan,!!d.client_join_available)
+          details+=state.nrScan.length?nrScanTable(state.nrScan,wifiOperation(d, 'wifi.client.join', d.client_join_available))
             :notice(state.nrScanNote||'No 2.4 GHz networks found.');
         }
-        if (d.client_disconnect_available) {
+        if (wifiOperation(d, 'wifi.client.disconnect', d.client_disconnect_available)) {
           details += `<div class="toolbar"><button class="secondary" id="nrDisconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>DISCONNECT WI-FI CLIENT</button></div>`;
         }
-        if (d.client_reconnect_available) {
+        if (wifiOperation(d, 'wifi.client.reconnect', d.client_reconnect_available)) {
           details += `<div class="toolbar"><button class="secondary" id="nrReconnectClient"${state.netrunnerBusy ? ' disabled' : ''}>RECONNECT WI-FI CLIENT</button></div>`;
         }
         if (wifiOperation(d, 'wifi.client.join', d.client_join_available)) {
