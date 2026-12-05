@@ -188,7 +188,7 @@ function netrunnerWifiPanel(d) {
   const seg = (a, b2) => `<div class="segmented">${a}${b2}</div>`;
   const btn = (id, label, active, dis) => `<button id="${id}" class="${active ? 'active' : ''}"${dis ? ' disabled' : ''}>${label}</button>`;
 
-  let b = notice('Wi-Fi is separate from USB, which is never affected. Reverts on power-cycle unless “Keep after reboot” is on.');
+  let b = notice('Wi-Fi is separate from USB, which is never affected. Starting the access point keeps it after reboot too, so it comes back on its own after a power cycle. (Advanced: make it session-only, or forget a saved network.)');
   b += kv('Netrunner controls', d.control_version || 'Not established', false);
   if (p.persistent) {
     b += kv('Receiver startup version', p.startup_installed_version || 'Different or not established', false);
@@ -258,8 +258,13 @@ function netrunnerWifiPanel(d) {
       b += sub(s);
     }
 
-    if (radioOn) {
-      b += kvControl('Keep after reboot', seg(btn('nrBootOff', 'OFF', !p.persistent, busy), btn('nrBootOn', 'ON', !!p.persistent, busy)));
+    // Persistence is automatic when the AP is applied (see netrunnerEnable). The
+    // boot-behaviour override lives under Advanced: make the next apply session-only,
+    // or forget a policy that is already saved.
+    if (radioOn && advancedOn()) {
+      const sessionOnly = !!(state.nrUi || {}).sessionOnly;
+      b += kvControl('After reboot', seg(btn('nrBootKeep', 'KEEP (DEFAULT)', !sessionOnly, busy), btn('nrBootSession', 'SESSION ONLY', sessionOnly, busy)));
+      if (p.persistent) b += `<div class="toolbar"><button class="secondary" id="nrBootClear"${busy ? ' disabled' : ''}>FORGET SAVED WI-FI (off at next power-up)</button></div>`;
     }
   } else {
     b += notice((d.blocker && d.blocker.reason) || d.banner_detail || '');
@@ -313,17 +318,6 @@ function netrunnerWifiPanel(d) {
   return panel('VRX WI-FI', b);
 }
 
-/* --- boot (keep-after-reboot) modal --------------------------------------- */
-function netrunnerBootModal() {
-  if (!state.nrBoot) return '';
-  const j = state.nrBoot;
-  let b = `<p>The receiver will set this up again every time it is switched on. It adds one start-up file and changes no manufacturer file, so removing it later puts the receiver back exactly as it was.</p>`
-    + kvControl('Network name', `<input class="text-input" id="nrBootSsid" maxlength="32" spellcheck="false" value="${esc(j.ssid || '')}">`)
-    + kvControl('Passphrase', `<input class="text-input" id="nrBootPsk" maxlength="63" spellcheck="false" placeholder="leave empty for an open network" value="${esc(j.passphrase || '')}">`);
-  if (state.nrBootError) b += notice(esc(state.nrBootError), 'error');
-  b += `<div class="toolbar"><button class="action" id="nrBootGo"${state.netrunnerBusy ? ' disabled' : ''}>${state.netrunnerBusy ? 'WORKING…' : 'SAVE IT'}</button><button class="secondary" id="nrBootCancel">CANCEL</button></div>`;
-  return `<div class="modal" id="nrBootModal"><div class="modal-card"><div class="panel-title">START AT POWER-ON</div><div class="modal-body">${b}</div></div></div>`;
-}
 
 /* --- commit actions ------------------------------------------------------- */
 function netrunnerSimple(route, busy, opts) {
@@ -352,12 +346,27 @@ function netrunnerEnable() {
     if (dStart) body.dhcp_start = dStart;
     if (dEnd) body.dhcp_end = dEnd;
   }
+  // Applying the access point ALSO keeps it after reboot by default: the same
+  // credentials are written as the boot policy in the same action, so the AP survives
+  // a power cycle instead of reverting to off. One window, one button -- no separate
+  // "save for next reboot" step and no re-typing the passphrase. The operator can opt
+  // out under Advanced ("session only"), and clear a saved policy there too.
+  const persist = !(advancedOn() && (state.nrUi || {}).sessionOnly === true);
   state.nrAsk = { ssid, passphrase: psk, channel: chan ? Number(chan) : null, ap_address: apAddr, netmask: apMask, dhcp_start: dStart, dhcp_end: dEnd };
-  invalidateNetrunnerRead(); state.netrunnerBusy = 'Starting the access point…'; state.nrAskError = null; state.netrunnerSteps = null; render();
+  invalidateNetrunnerRead();
+  state.netrunnerBusy = persist ? 'Starting the access point and keeping it after reboot…' : 'Starting the access point…';
+  state.nrAskError = null; state.netrunnerSteps = null; render();
   post('ap/enable', body).then(({ data: j }) => {
-    state.netrunnerBusy = null; state.netrunnerSteps = j.steps || null;
-    if (j.ok) { state.nrAsk = null; state.nrAskError = null; state.netrunnerError = null; }
-    else state.nrAskError = j.message || j.error || 'It did not start.';
+    if (!j.ok) return { ok: false, steps: j.steps || null, msg: j.message || j.error || 'It did not start.' };
+    if (!persist) return { ok: true, steps: j.steps || null, msg: null };
+    // Same AP, written as the power-on policy so it comes back on its own.
+    return post('persist', { mode: 'AP', ssid, passphrase: psk, channel: chan ? Number(chan) : null, addressing: 'DHCP' })
+      .then(({ data: j2 }) => ({ ok: true, steps: (j.steps || []).concat(j2.steps || []),
+        msg: j2.ok ? null : ('The access point is on, but keeping it after reboot did not save: ' + (j2.message || j2.error || 'unknown') + '. It will still run until the next power cycle.') }));
+  }).then(res => {
+    state.netrunnerBusy = null; state.netrunnerSteps = res.steps || null;
+    if (res.ok && !res.msg) { state.nrAsk = null; state.nrAskError = null; state.netrunnerError = null; }
+    else state.nrAskError = res.msg || 'It did not start.';
     state.netrunner = null; render();
   }).catch(e => { state.netrunnerBusy = null; state.nrAskError = String(e); render(); });
 }
@@ -375,20 +384,6 @@ function netrunnerJoin() {
     else state.nrJoinError = j.message || j.error || 'It did not join.';
     state.netrunner = null; render();
   }).catch(e => { state.netrunnerBusy = null; state.nrJoinError = String(e); render(); });
-}
-
-function netrunnerBootSave() {
-  const g = id => ($('#' + id) || {}).value || '';
-  const j = state.nrBoot || {};
-  const body = { mode: j.mode || 'AP', ssid: g('nrBootSsid'), passphrase: g('nrBootPsk') || null, channel: j.channel || null, addressing: j.addressing || 'DHCP' };
-  state.nrBoot = Object.assign({}, j, { ssid: body.ssid, passphrase: body.passphrase });
-  invalidateNetrunnerRead(); state.netrunnerBusy = 'Saving…'; state.nrBootError = null; state.netrunnerSteps = null; render();
-  post('persist', body).then(({ data: j2 }) => {
-    state.netrunnerBusy = null; state.netrunnerSteps = j2.steps || null;
-    if (j2.ok) { state.nrBoot = null; state.nrBootError = null; }
-    else state.nrBootError = j2.message || j2.error || 'It was not saved.';
-    state.netrunner = null; render();
-  }).catch(e => { state.netrunnerBusy = null; state.nrBootError = String(e); render(); });
 }
 
 async function updateNetrunnerStartup(applyNow) {
@@ -440,14 +435,12 @@ function bindNetrunner() {
       .then(({ data: j }) => { state.netrunnerBusy = null; state.netrunnerSteps = j.steps || null; state.netrunnerError = j.ok ? null : (j.message || j.error || 'Reset failed.'); state.netrunner = null; render(); })
       .catch(e => { state.netrunnerBusy = null; state.netrunnerError = String(e); render(); });
   });
-  $('#nrBootOn')?.addEventListener('click', () => {
-    const w = ((state.netrunner || {}).wifi) || {};
-    state.nrBoot = { mode: w.mode === 'CLIENT' ? 'CLIENT' : 'AP', ssid: w.ssid || '', passphrase: '', channel: w.channel || null, addressing: 'DHCP' };
-    state.nrBootError = null; render(); $('#nrBootPsk')?.focus();
-  });
-  $('#nrBootOff')?.addEventListener('click', () => {
+  $('#nrBootKeep')?.addEventListener('click', () => { if (state.netrunnerBusy) return; (state.nrUi || (state.nrUi = {})).sessionOnly = false; render(); });
+  $('#nrBootSession')?.addEventListener('click', () => { if (state.netrunnerBusy) return; (state.nrUi || (state.nrUi = {})).sessionOnly = true; render(); });
+  $('#nrBootClear')?.addEventListener('click', () => {
+    if (state.netrunnerBusy) return;
     if (!((state.netrunner || {}).persistence || {}).persistent) return;
-    netrunnerSimple('persist/clear', 'Clearing the start-up files…');
+    netrunnerSimple('persist/clear', 'Forgetting the saved Wi-Fi…');
   });
   $('#nrGo')?.addEventListener('click', () => netrunnerEnable());
   $('#nrJoinGo')?.addEventListener('click', () => netrunnerJoin());
@@ -455,8 +448,6 @@ function bindNetrunner() {
     state.nrJoin = Object.assign({}, state.nrJoin, { ssid: ($('#nrJoinSsid') || {}).value || '', passphrase: ($('#nrJoinPsk') || {}).value || '' });
     (state.nrUi || (state.nrUi = {})).addressing = e.target.value; render();
   });
-  $('#nrBootGo')?.addEventListener('click', () => netrunnerBootSave());
-  $('#nrBootCancel')?.addEventListener('click', () => { if (state.netrunnerBusy) return; state.nrBoot = null; state.nrBootError = null; render(); });
 
   const fwd = on => {
     if (state.netrunnerBusy) return;
@@ -494,7 +485,7 @@ function bindNetrunner() {
 
 /* --- render + lifecycle --------------------------------------------------- */
 function render() {
-  $('#content').innerHTML = netrunnerPanel() + netrunnerBootModal();
+  $('#content').innerHTML = netrunnerPanel();
   bindNetrunner();
 }
 
