@@ -92,6 +92,12 @@ function widget() {
   assert.match(apSetup, /value="12345678"/);
   assert.match(apSetup, /<option value="6" selected/);
   assert.doesNotMatch(apSetup, /<option value="36"/);
+  assert.match(apSetup, /startup policy is unavailable/i);
+  ap.run(`state.netrunner.startup_policy_available = true;
+          state.netrunner.startup_policy_save_available = true;`);
+  assert.match(ap.run('netrunnerPanel()'), /id="nrEmbeddedApKeep" type="checkbox" checked/);
+  ap.run('state.nrEmbeddedApKeep = false');
+  assert.doesNotMatch(ap.run('netrunnerPanel()'), /id="nrEmbeddedApKeep" type="checkbox" checked/);
 
   const failed = widget();
   failed.run('state.failPrepare = true;');

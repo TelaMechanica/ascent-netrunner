@@ -58,7 +58,7 @@ const state = {
   nrScan: null, nrScanNote: null, nrUi: null, nrBoot: null, nrBootError: null,
   nrConfirmReset: false, nrFwdError: null, nrStartupResult: null,
   nrEmbeddedStartup: null, nrEmbeddedStartupBusy: false, nrStartupDraft: null, nrStartupSaveResult: null,
-  nrWifiSetupOpen: false, nrWifiSetupMode: null, nrWifiSetupError: null, nrEmbeddedAp: null, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
+  nrWifiSetupOpen: false, nrWifiSetupMode: null, nrWifiSetupError: null, nrEmbeddedAp: null, nrEmbeddedApKeep: true, nrEmbeddedApChannels: null, nrEmbeddedApChannelError: null, nrClientLinkResult: null, nrClientJoin: null,
   nrRtspSettings: null, nrRtspBusy: null, nrRtspError: null, nrRtspDraft: null, nrRtspResult: null,
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
@@ -246,6 +246,10 @@ function netrunnerPanel() {
             <label>Channel <select id="nrEmbeddedApChannel" class="text-input"${disabled}>
               ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
             </select></label>
+            ${d.startup_policy_available && d.startup_policy_save_available
+              ? `<label><input id="nrEmbeddedApKeep" type="checkbox"${state.nrEmbeddedApKeep ? ' checked' : ''}${disabled}> Keep these settings after receiver reboot</label>
+                <p>Saving may set up the receiver's Wi-Fi startup policy if it is not already present.</p>`
+              : notice('The startup policy is unavailable in this view. Reboot persistence cannot be confirmed.')}
             <button id="nrEmbeddedApGo" class="action" type="button"${disabled}>
               ${d.ap_update_available ? 'UPDATE ACCESS POINT' : 'TURN ON ACCESS POINT'}
             </button>
@@ -641,6 +645,34 @@ async function updateNetrunnerStartup(applyNow) {
 }
 
 /* --- binding -------------------------------------------------------------- */
+async function keepEmbeddedAccessPoint(request, capabilities) {
+  // The existing host endpoints bind every step to the same reviewed view and
+  // selected receiver. An incomplete or unverified policy is never replaced.
+  if (!capabilities.startup_policy_available || !capabilities.startup_policy_save_available)
+    return 'Startup policy unavailable; reboot persistence was not confirmed.';
+  try {
+    let result = await post('startup/read-policy', {});
+    if (!result.ok || result.data.ok !== true)
+      return 'Could not read startup policy; reboot persistence was not confirmed.';
+    if (result.data.state === 'absent') {
+      if (!capabilities.startup_policy_install_available || result.data.install_ready !== true)
+        return 'Startup policy is not set up; reboot persistence was not confirmed.';
+      result = await post('startup/install-policy', {});
+      if (!result.ok || result.data.ok !== true || result.data.state !== 'saved' || result.data.mode !== 'OFF')
+        return 'Could not confirm startup setup; read the startup policy before retrying.';
+    } else if (result.data.state !== 'saved') {
+      return 'Startup policy is incomplete or unverified; it was not replaced.';
+    }
+    result = await post('startup/save-policy', {mode: 'AP', ssid: request.ssid,
+      passphrase: request.passphrase, channel: request.channel});
+    if (!result.ok || result.data.ok !== true || result.data.state !== 'saved' || result.data.mode !== 'AP')
+      return 'Could not confirm the startup settings were saved; read the startup policy before retrying.';
+    return null;
+  } catch {
+    return 'Could not confirm the startup settings were saved; read the startup policy before retrying.';
+  }
+}
+
 function bindNetrunner() {
   async function updateRtsp(action, body) {
     if (state.nrRtspBusy) return;
@@ -922,6 +954,8 @@ function bindNetrunner() {
   if (apForm) {
     const ssid = $('#nrEmbeddedApSsid'), channel = $('#nrEmbeddedApChannel');
     const password = $('#nrEmbeddedApPassword');
+    const keep = $('#nrEmbeddedApKeep');
+    keep?.addEventListener('change', () => { state.nrEmbeddedApKeep = keep.checked; });
     const remember = () => { state.nrEmbeddedAp = {ssid: ssid.value, channel: Number(channel.value)}; };
     apForm.addEventListener('input', remember);
     apForm.addEventListener('submit', event => event.preventDefault());
@@ -929,6 +963,8 @@ function bindNetrunner() {
       if (state.netrunnerBusy || !apForm.reportValidity()) return;
       remember();
       const request = {...state.nrEmbeddedAp, passphrase: password.value};
+      const keepAfterRestart = keep?.checked === true;
+      const capabilities = state.netrunner;
       password.value = '';
       const updating = state.netrunner?.ap_update_available === true;
       const action = updating ? 'update-session' : 'configure-session';
@@ -940,8 +976,15 @@ function bindNetrunner() {
       try {
         const {ok, data} = await post('ap/' + action, request);
         const active = ok && data.ok === true && data.state === 'AP';
-        state.nrClientLinkResult = {ok: active, text: active ? (updating ? 'Access point updated.' : 'Access point active.')
-          : data.message || fallback};
+        if (!active) {
+          state.nrClientLinkResult = {ok: false, text: data.message || fallback};
+        } else {
+          const result = updating ? 'Access point updated.' : 'Access point active.';
+          const warning = keepAfterRestart ? await keepEmbeddedAccessPoint(request, capabilities) :
+            (keep ? 'Startup settings were not changed.' : 'Reboot persistence was not confirmed.');
+          state.nrClientLinkResult = {ok: !warning, text: result + ' ' +
+            (warning || 'Wi-Fi startup settings saved; reboot behavior is not yet verified.')};
+        }
       } catch {
         state.nrClientLinkResult = {ok: false, text: fallback};
       } finally {
