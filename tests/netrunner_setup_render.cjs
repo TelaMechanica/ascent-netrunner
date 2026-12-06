@@ -70,6 +70,11 @@ function widget() {
 
   const client = widget();
   assert.match(client.run('netrunnerPanel()'), /SET UP WI-FI/);
+  client.run(`state.netrunner.observed.interfaces = [{name:'wlan0', up:true, address:null}];`);
+  assert.match(client.run('netrunnerPanel()'), /<th>INTERFACE<\/th>/);
+  assert.match(client.run('netrunnerPanel()'), />UP<\/span>/);
+  assert.match(client.run('netrunnerPanel()'), /Interface state does not establish the Wi-Fi mode/);
+  assert.match(client.run('netrunnerPanel()'), />NOT READ<\/span>/);
   client.handlers['#nrWifiSetup']();
   assert.deepEqual(JSON.parse(JSON.stringify(client.calls)), []);
   const setup = client.run('netrunnerPanel()');

@@ -126,11 +126,12 @@ function netrunnerPanel() {
   const KNOWN = { wlan0: 'Wi-Fi', eth0: 'Wired network', usb0: 'USB to this computer' };
   const ifs = all.filter(i => KNOWN[i.name]);
   if (ifs.length) {
-    b += `<table><thead><tr><th>CONNECTION</th><th></th><th>ADDRESS</th></tr></thead><tbody>`
+    b += `<table><thead><tr><th>CONNECTION</th><th>INTERFACE</th><th>ADDRESS</th></tr></thead><tbody>`
       + ifs.map(i => `<tr><td>${esc(KNOWN[i.name])}</td>`
-        + `<td>${valText(i.up ? 'ON' : 'OFF', i.up ? 'okc' : 'muted')}</td>`
+        + `<td>${valText(i.up === true ? 'UP' : i.up === false ? 'DOWN' : 'NOT READ', i.up === true ? 'okc' : 'muted')}</td>`
         + `<td>${i.address ? esc(i.address.split('/')[0]) : '<span class="muted">none</span>'}</td></tr>`).join('')
       + `</tbody></table>`;
+    b += notice('Interface state does not establish the Wi-Fi mode or that an access point is active.');
     const hidden = all.length - ifs.length;
     if (hidden > 0 && advancedOn())
       b += `<p class="muted">${hidden} internal interface${hidden === 1 ? '' : 's'} not shown: `
