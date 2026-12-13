@@ -41,6 +41,8 @@ jobs:
         run: |
           PYTHONPATH=host python3 -B -m pytest -q tests
           node --check widget/netrunner.js
+          node tests/netrunner_setup_render.cjs
+          node public-sdk/tests/widget_netrunner_session.cjs .
           OUT="$RUNNER_TEMP/handoff" sh vrx/netrunner_runtime/RUN_TESTS.sh
           python3 tools/check_tree.py
       - name: Verify deterministic archives and public SDK preview

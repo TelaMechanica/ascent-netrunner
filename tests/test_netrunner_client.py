@@ -8,6 +8,7 @@ Proven on hardware 2026-10-10 (MAX HF, serial 1001): the cross-built binary ran,
 reported v2.10, listed nl80211 and completed a scan returning real networks.
 """
 import hashlib
+import pytest
 import sys
 import pathlib
 
@@ -58,6 +59,19 @@ def test_an_ssid_with_a_newline_is_refused_not_escaped():
         except N.NetrunnerError:
             continue
         raise AssertionError(f"{bad!r} was accepted")
+
+
+def test_client_ssid_uses_exact_utf8_bytes_for_quotes_and_non_ascii():
+    ssid = 'Café "Wi-Fi" ' + chr(92) + ' lab'
+    conf = N.build_client_conf(ssid=ssid, passphrase=PSK)
+    assert f"ssid={ssid.encode('utf-8').hex()}" in conf
+    assert ssid not in conf
+
+
+@pytest.mark.parametrize("bad_key", ["", "ab", "g" * 64, "a" * 63 + "\n", 1])
+def test_explicit_client_key_requires_exact_hex(bad_key):
+    with pytest.raises(N.NetrunnerError):
+        N.build_client_conf(ssid=SSID, psk=bad_key)
 
 
 def test_an_open_network_is_spelled_out_not_arrived_at_by_omission():

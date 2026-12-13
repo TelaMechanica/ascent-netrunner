@@ -68,6 +68,8 @@ cutting the operator off from the receiver.
 """
 from __future__ import annotations
 
+import re
+
 SCHEMA = "ascent.netrunner.v1"
 
 # --------------------------------------------------------------------------- #
@@ -665,7 +667,10 @@ def validate_ssid(ssid) -> str:
     """
     if not isinstance(ssid, str) or not ssid:
         raise NetrunnerError("SSID_REQUIRED", "an SSID is required")
-    raw = ssid.encode("utf-8")
+    try:
+        raw = ssid.encode("utf-8")
+    except UnicodeEncodeError:
+        raise NetrunnerError("SSID_INVALID", "An SSID must be valid UTF-8.") from None
     if len(raw) > SSID_MAX:
         raise NetrunnerError("SSID_TOO_LONG",
                              f"an SSID is at most {SSID_MAX} bytes; this is {len(raw)}")
@@ -1413,14 +1418,18 @@ def build_client_conf(*, ssid: str, passphrase=None, psk=None,
     """
     s = validate_ssid(ssid)
     lines = [f"ctrl_interface={CLIENT_CTRL}", "update_config=0", "",
-             "network={", f'\tssid="{s}"']
+             "network={", f'\tssid={s.encode("utf-8").hex()}']
     if hidden:
         lines.append("\tscan_ssid=1")
     if passphrase is None and psk is None:
         lines.append("\tkey_mgmt=NONE")
     else:
         lines.append("\tkey_mgmt=WPA-PSK")
-        lines.append("\tpsk=" + (psk or derive_psk(s, passphrase)))
+        if psk is None:
+            psk = derive_psk(s, passphrase)
+        elif not isinstance(psk, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", psk):
+            raise NetrunnerError("PSK_INVALID", "A derived WPA2 key must be 64 hexadecimal digits.")
+        lines.append("\tpsk=" + psk)
     lines += ["}", ""]
     return "\n".join(lines)
 
