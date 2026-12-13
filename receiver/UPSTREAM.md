@@ -1,4 +1,4 @@
-# Netrunner MAX build inputs
+# NetRunner build inputs for Ascent VRX Max
 
 The source archive pins in the build script are exact. The recipe retains its
 build objects, configuration and static libraries in the build directory.
@@ -12,4 +12,4 @@ build objects, configuration and static libraries in the build directory.
 
 The link reports that glibc name-service calls may need runtime libraries even
 in a static build. Receiver qualification must cover the shipped client and
-control paths before this candidate replaces the dynamic MAX payload.
+control paths before this candidate replaces the dynamic Ascent VRX Max payload.

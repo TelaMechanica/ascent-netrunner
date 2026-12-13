@@ -60,4 +60,4 @@ Netrunner document) and posts operator actions to `/api/netrunner/*`.
 See `receiver/UPSTREAM.md`. `receiver/build-max.sh` relinks WPA Supplicant 2.10
 and the ASCENT channel probe (`receiver/probe.c`) against pinned sources;
 `receiver/package-max.py` checks each tool digest. Receiver qualification is
-required before the built tools replace the MAX binaries.
+required before the built tools replace the Ascent VRX Max binaries.

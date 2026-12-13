@@ -45,7 +45,7 @@ concerns are intentionally **not** reproduced:
 - Removing persistence takes exactly the two files it added and never touches a
   vendor file; the client software is retained unless explicitly removed
   (`tests/test_netrunner_persist.py`).
-- The Pro radio profile uses its own power driver and preflight and is not
+- The Ascent VRX Pro radio profile uses its own power driver and preflight and is not
   inherited from the SoC family (`tests/test_netrunner_pro_profile.py`).
 - The USB handoff policy validator refuses credentials and arbitrary commands,
   and the receiver-side policy encoder passes its sanitizer suite
@@ -61,9 +61,9 @@ versions the receiver Wi-Fi tools and is separate.
 
 ## Open items
 
-- On-device qualification of the MAX receiver Wi-Fi bundle built from
+- On-device qualification of the Ascent VRX Max receiver Wi-Fi bundle built from
   `receiver/` before it replaces the vendor binaries.
-- Standalone Widget Manager lifecycle admission for the Pro and Classic/Basic
+- Standalone Widget Manager lifecycle admission for the Ascent VRX Pro and Ascent VRX
   receiver profiles.
 
 ## Receiver unload ownership

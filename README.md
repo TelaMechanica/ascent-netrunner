@@ -7,7 +7,7 @@ can read the receiver's NICs and Wi-Fi hardware, run the receiver as a **Wi-Fi a
 point** (SSID / passphrase / channel) or join it to a network as a **client**, install
 and manage its Wi-Fi tools, set up **IP forwarding** (so a phone on the receiver's
 Wi-Fi can reach past it — including the CoT path), configure the **USB↔Wi-Fi handoff**,
-and make any of it survive a reboot. Pro-board radios are handled too.
+and make any of it survive a reboot. The Ascent VRX Pro uses its own radio profile.
 
 It runs on its own, like the Tracker widget: its own `widget/` UI, its own loopback
 `host/widget_server.py`, and the **full Netrunner engine** vendored under `host/` —
