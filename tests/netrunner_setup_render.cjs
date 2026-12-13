@@ -48,7 +48,17 @@ function widget() {
     operations:{}
   };`);
   assert.match(hardware.run('netrunnerPanel()'), /MAX HF/);
+  hardware.run(`Object.assign(state.netrunner,{network_read_only:true, observed_wifi_mode:null,
+    observed_access_point:{state:'enabled',interface:'wlan0'}})`);
+  assert.match(hardware.run('netrunnerPanel()'), /ACCESS POINT/);
+  assert.doesNotMatch(hardware.run('netrunnerPanel()'), /id="nrApStop"|STOP AP/);
+  hardware.run("state.netrunner.observed_wifi_mode='CLIENT'");
+  assert.doesNotMatch(hardware.run('netrunnerPanel()'), /ACCESS POINT/);
+  hardware.run("state.netrunner.observed_wifi_mode=null;state.netrunner.observed_access_point.interface='other'");
+  assert.match(hardware.run('netrunnerPanel()'), /NOT READ/);
+  hardware.run("state.netrunner.observed_access_point.interface='wlan0'");
   hardware.run('state.netrunner.runtime_capabilities.receiver_session = null');
+  assert.match(hardware.run('netrunnerPanel()'), /NOT READ/);
   assert.doesNotMatch(hardware.run('netrunnerPanel()'), /Receiver profile/);
 
   const unbound = widget();

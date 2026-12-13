@@ -149,7 +149,12 @@ function netrunnerPanel() {
   }
   if (d.network_read_only) {
     const modes={AP:'ACCESS POINT',CLIENT:'CLIENT'};
-    const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:'NOT READ';
+    // A reported AP is evidence for display only. It conveys no ownership or stop permission.
+    const observedAp=d.observed_wifi_mode==null && d.observed_access_point?.state==='enabled' &&
+      d.observed_access_point.interface==='wlan0' && contract?.schema==='ascent.widget.runtime-capabilities.v1' &&
+      contract.receiver_session?.receiver_id && contract.receiver_session?.boot_id;
+    const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:
+      observedAp?'ACCESS POINT':'NOT READ';
     const wifi=d.observed_wifi||{};
     let details=kv('Mode',mode,false);
     if (d.observed_wifi_mode === 'CLIENT') {
