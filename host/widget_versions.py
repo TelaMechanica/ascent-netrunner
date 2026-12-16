@@ -5,7 +5,7 @@ import re
 
 MAPSTER_VERSION = '1.2.2'
 NATIVE_MAPSTER_VERSION = '1.2.5'
-NETRUNNER_VERSION = '1.3.2'  # PC controls; delivered by the desktop installer. 1.3.2: Configure Wi-Fi is one window -- applying the AP keeps it after reboot by default (no separate "save for next reboot" step, no passphrase re-entry); session-only and forget-saved moved under Advanced.
+NETRUNNER_VERSION = '1.3.3'  # PC controls; delivered by the desktop installer. 1.3.3: first-generation Ascent VRX Wi-Fi setup mirrors the Max access-point form (network name + WPA2 passphrase); the USB timeout moved under Advanced (default 60 s); the WAP passphrase pre-fills the Caddx default 12345678 for initial setup only and stays blank when editing an installed policy; the "PHONE HANDOFF" panel is renamed "WI-FI ACCESS POINT". 1.3.2: Configure Wi-Fi is one window -- applying the AP keeps it after reboot by default (no separate "save for next reboot" step, no passphrase re-entry); session-only and forget-saved moved under Advanced.
 NETRUNNER_TOOLS_VERSION = '2.10.1'  # package: upstream WPA 2.10 plus channel discovery.
 MAX_MAP_FILES = {
     '/opt/ascent/bin/ascent_map_engine': 'ascent_map_engine',

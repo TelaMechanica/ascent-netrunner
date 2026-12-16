@@ -111,6 +111,12 @@ function wifiOperation(status, id, legacy) {
 }
 
 /* --- NETWORK + top-level page --------------------------------------------- */
+// Caddx's established default access-point passphrase. Pre-filled for a new WAP
+// so the receiver works out of the box like the stock product; the operator can
+// change it. Client mode never defaults a passphrase -- that belongs to the
+// network being joined.
+const NR_DEFAULT_AP_PASSPHRASE = '12345678';
+
 function vrxUsbPolicy(d) {
   const profile = d.runtime_capabilities?.receiver_profile;
   return profile?.status === 'matched' && profile.definition_id === 'vrx.classic' &&
@@ -130,10 +136,18 @@ function vrxStartupControls(d) {
   if (!wifiOperation(d, 'wifi.usb.policy'))
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
   const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
-  html += `<form id="nrUsbPolicy">
-    <label>USB timeout (seconds)<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" required value="${timeout}"${busy}></label>
-    <label>Network name<input class="text-input" id="nrUsbName" maxlength="32" required autocomplete="off" value="${esc(netrunnerDefaultSsid())}"${busy}></label>
-    <label>WPA2 passphrase<input class="text-input" id="nrUsbPassword" type="password" minlength="8" maxlength="63" required autocomplete="new-password"${busy}></label>
+  // Mirror the Max access-point setup (network name + WPA2 passphrase). As on the
+  // Max, the Caddx default password is only filled for INITIAL setup; once a
+  // policy is installed the field stays blank so re-saving never clobbers the
+  // operator's existing password, and the saved USB timeout is preserved. The
+  // only first-generation addition is the USB timeout, kept in the advanced
+  // section; without it the saved default is 60 s.
+  const initial = !policy.installed;
+  let fields = kvControl('Network name', `<input class="text-input" id="nrUsbName" maxlength="32" required autocomplete="off" value="${esc(netrunnerDefaultSsid())}"${busy}>`)
+    + kvControl('WPA2 passphrase', `<input class="text-input" id="nrUsbPassword" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="${initial ? '8 to 63 characters' : 'Re-enter to change; current password is kept until you save'}" value="${initial ? esc(NR_DEFAULT_AP_PASSPHRASE) : ''}"${busy}>`);
+  if (advancedOn())
+    fields += kvControl('USB connection timeout (s)', `<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" value="${timeout}"${busy}>`);
+  html += `<form id="nrUsbPolicy">${fields}
     <button class="action" type="submit"${busy}>SAVE AND ENABLE ON NEXT BOOT</button>
     ${policy.enabled ? `<button class="secondary" id="nrUsbDisable" type="button"${busy}>DISABLE AUTOMATIC WI-FI</button>` : ''}
   </form>`;
@@ -148,8 +162,14 @@ function bindVrxUsbPolicy() {
   const save = async enabled => {
     if (state.netrunnerBusy || d !== state.netrunner || (enabled && !form.reportValidity())) return;
     const request = {enabled, expected_boot_id:boot};
-    if (enabled) Object.assign(request, {usb_timeout_seconds:Number($('#nrUsbSeconds').value),
-      ssid:$('#nrUsbName').value, passphrase:$('#nrUsbPassword').value, channel:6});
+    if (enabled) {
+      // When the timeout field is hidden (Advanced off) keep the receiver's saved
+      // timeout rather than silently resetting it to the 60 s default.
+      const field = $('#nrUsbSeconds');
+      const saved = d.classic_phone_handoff?.automatic_wifi?.usb_timeout_seconds;
+      Object.assign(request, {usb_timeout_seconds:field ? Number(field.value) : (Number.isInteger(saved) ? saved : 60),
+        ssid:$('#nrUsbName').value, passphrase:$('#nrUsbPassword').value, channel:6});
+    }
     $('#nrUsbPassword').value = '';
     state.netrunnerBusy = 'Saving Wi-Fi startup…';
     state.nrUsbResult = null;
@@ -401,7 +421,7 @@ function netrunnerPanel() {
       const assets = {verified: 'Verified', absent: 'Not installed', unverified: 'Not verified'};
       body += kv('Wi-Fi files', Object.hasOwn(assets, handoff.wifi_assets)
         ? assets[handoff.wifi_assets] : 'Not observed', false);
-      handoffPanel = panel('PHONE HANDOFF', body);
+      handoffPanel = panel('WI-FI ACCESS POINT', body);
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details)
       + handoffPanel + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
@@ -539,7 +559,7 @@ function netrunnerWifiPanel(d) {
     if (!clientSelected) {
       const a = state.nrAsk || {};
       let s = kvControl('Network name', `<input class="text-input" id="nrSsid" maxlength="32" spellcheck="false" value="${esc(a.ssid || (isAp && w.ssid) || netrunnerDefaultSsid())}">`)
-        + kvControl('Password', `<input class="text-input" id="nrPsk" maxlength="63" spellcheck="false" placeholder="8 to 63 characters" value="${esc(a.passphrase || '')}">`)
+        + kvControl('Password', `<input class="text-input" id="nrPsk" maxlength="63" spellcheck="false" placeholder="8 to 63 characters" value="${esc(a.passphrase || (isAp && w.ssid ? '' : NR_DEFAULT_AP_PASSPHRASE))}">`)
         + kvControl('Channel', `<select class="text-input" id="nrChan"${d.ap_channels?.observed ? '' : ' disabled'}>`
           + (d.ap_channels?.observed ? '' : '<option value="">Read receiver channels first</option>')
           + (d.ap_channels?.channels || []).map(c => `<option value="${c}"${Number(a.channel || (isAp && w.channel) || 6) === c ? ' selected' : ''}>${c}</option>`).join('')

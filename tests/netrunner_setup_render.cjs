@@ -133,11 +133,29 @@ function widget() {
       operations:{'wifi.usb.policy':{available:true}}}})`);
   const html = vrx.run('netrunnerPanel()');
   assert.match(html,/Ascent VRX/);
-  assert.match(html,/id="nrUsbSeconds"[^>]+value="60"/);
   assert.match(html,/SAVE AND ENABLE ON NEXT BOOT/);
   assert.doesNotMatch(html,/TURN ON ACCESS POINT|setup is unavailable|nrUsbDisable|JOIN A NETWORK/);
+  // Confusing internal "PHONE HANDOFF" terminology is retired for the actual
+  // function, and the first-generation access point mirrors the Max setup:
+  // network name + WPA2 passphrase. Initial setup (no installed policy) pre-fills
+  // the Caddx default (12345678).
+  assert.doesNotMatch(html,/PHONE HANDOFF/);
+  assert.match(html,/WI-FI ACCESS POINT/);
+  assert.match(html,/id="nrUsbName"/);
+  assert.match(html,/id="nrUsbPassword"[^>]+value="12345678"/);
+  // The only first-generation addition, the USB timeout, is in the advanced
+  // section and therefore hidden by default.
+  assert.doesNotMatch(html,/id="nrUsbSeconds"/);
+  vrx.run("document.querySelector = (s => s === '#advanced' ? {checked:true} : null)");
+  assert.match(vrx.run('netrunnerPanel()'),/id="nrUsbSeconds"[^>]+value="60"/);
+  vrx.run('document.querySelector = (s => null)');
   vrx.run('state.netrunner.classic_phone_handoff.automatic_wifi={installed:true,enabled:true,usb_timeout_seconds:45}');
-  assert.match(vrx.run('netrunnerPanel()'),/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
+  const edit = vrx.run('netrunnerPanel()');
+  // Editing an installed policy preserves the saved timeout and does NOT refill
+  // the default password (so a re-save never clobbers the operator's password).
+  assert.match(edit,/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
+  assert.doesNotMatch(edit,/id="nrUsbPassword"[^>]+value="12345678"/);
+  assert.match(edit,/id="nrUsbPassword"[^>]+value=""/);
   vrx.run('state.netrunner.runtime_capabilities.receiver_session=null');
   assert.doesNotMatch(vrx.run('netrunnerPanel()'),/nrUsbPolicy/);
   for (const name of ['Ascent_VRX_max_HF','Ascent_VRX_max_WF','Ascent_VRX_Pro']) {
@@ -145,3 +163,39 @@ function widget() {
     assert.doesNotMatch(vrx.run('netrunnerPanel()'),/nrUsbPolicy|nrUsbDisable/);
   }
 }
+
+// The ACTUAL submitted usb-policy request must keep the saved timeout when the
+// Advanced timeout field is hidden, and use the edited value when it is shown.
+(async () => {
+  const vrx = widget();
+  vrx.run(`Object.assign(state.netrunner, {device_name:'Ascent_VRX', serial_number:'FIX',
+    classic_phone_handoff:{sd:{mounted:true,writable:true,filesystem:'exfat'},wifi_assets:'verified',
+      running_profile:'stock',automatic_wifi:{installed:true,enabled:true,usb_timeout_seconds:45}},
+    runtime_capabilities:{schema:'ascent.widget.runtime-capabilities.v1',
+      receiver_profile:{status:'matched',definition_id:'vrx.classic',family:'classic',definition_revision:'1'},
+      receiver_session:{receiver_id:'fixture',boot_id:'boot-7'},
+      operations:{'wifi.usb.policy':{available:true}}}})`);
+  vrx.run(`
+    globalThis.__submit = null; globalThis.__posted = null;
+    globalThis.__els = {'#nrUsbPolicy': {reportValidity: () => true,
+        addEventListener: (ev, h) => { if (ev === 'submit') globalThis.__submit = h; }},
+      '#nrUsbName': {value: 'MYNET'}, '#nrUsbPassword': {value: 'operatorpw'},
+      '#nrUsbSeconds': null, '#nrUsbDisable': null, '#advanced': null};
+    document.querySelector = (s) => (s in globalThis.__els ? globalThis.__els[s] : null);
+    post = async (route, body) => { globalThis.__posted = {route, body};
+      return {ok: true, data: {ok: true, enabled: body.enabled, usb_timeout_seconds: body.usb_timeout_seconds}}; };
+    reloadNetrunner = async () => {};
+    bindVrxUsbPolicy(); __submit({preventDefault(){}});
+  `);
+  await new Promise(resolve => setImmediate(resolve));
+  const hidden = vrx.run('globalThis.__posted');
+  assert.equal(hidden.route, 'startup/usb-policy');
+  assert.equal(hidden.body.enabled, true);
+  assert.equal(hidden.body.usb_timeout_seconds, 45);   // saved timeout kept, not reset to 60
+  assert.equal(hidden.body.ssid, 'MYNET');
+  // With Advanced on and the field edited, the edited value is submitted.
+  vrx.run(`globalThis.__els['#nrUsbSeconds'] = {value: '120'}; globalThis.__posted = null;
+    bindVrxUsbPolicy(); __submit({preventDefault(){}});`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(vrx.run('globalThis.__posted').body.usb_timeout_seconds, 120);
+})().catch(error => { console.error(error); process.exitCode = 1; });
