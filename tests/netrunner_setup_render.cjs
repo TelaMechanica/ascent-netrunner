@@ -121,3 +121,27 @@ function widget() {
   assert.deepEqual(JSON.parse(JSON.stringify(failed.calls)), [['wifi/prepare', 'CLIENT']]);
   assert.match(failed.run('netrunnerPanel()'), /Could not prepare/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
+
+{
+  const vrx = widget();
+  vrx.run(`Object.assign(state.netrunner, {device_name:'Ascent_VRX',
+    classic_phone_handoff:{sd:{mounted:true,writable:true,filesystem:'exfat'},wifi_assets:'verified',
+      running_profile:'stock',automatic_wifi:{installed:false,enabled:false}},
+    runtime_capabilities:{schema:'ascent.widget.runtime-capabilities.v1',
+      receiver_profile:{status:'matched',definition_id:'vrx.classic',family:'classic',definition_revision:'1'},
+      receiver_session:{receiver_id:'fixture',boot_id:'fixture-boot'},
+      operations:{'wifi.usb.policy':{available:true}}}})`);
+  const html = vrx.run('netrunnerPanel()');
+  assert.match(html,/Ascent VRX/);
+  assert.match(html,/id="nrUsbSeconds"[^>]+value="60"/);
+  assert.match(html,/SAVE AND ENABLE ON NEXT BOOT/);
+  assert.doesNotMatch(html,/TURN ON ACCESS POINT|setup is unavailable|nrUsbDisable|JOIN A NETWORK/);
+  vrx.run('state.netrunner.classic_phone_handoff.automatic_wifi={installed:true,enabled:true,usb_timeout_seconds:45}');
+  assert.match(vrx.run('netrunnerPanel()'),/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
+  vrx.run('state.netrunner.runtime_capabilities.receiver_session=null');
+  assert.doesNotMatch(vrx.run('netrunnerPanel()'),/nrUsbPolicy/);
+  for (const name of ['Ascent_VRX_max_HF','Ascent_VRX_max_WF','Ascent_VRX_Pro']) {
+    vrx.run("state.netrunner.runtime_capabilities.receiver_session={boot_id:'b',receiver_id:'r'};state.netrunner.device_name="+JSON.stringify(name));
+    assert.doesNotMatch(vrx.run('netrunnerPanel()'),/nrUsbPolicy|nrUsbDisable/);
+  }
+}

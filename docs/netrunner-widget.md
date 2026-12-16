@@ -61,3 +61,7 @@ See `receiver/UPSTREAM.md`. `receiver/build-max.sh` relinks WPA Supplicant 2.10
 and the ASCENT channel probe (`receiver/probe.c`) against pinned sources;
 `receiver/package-max.py` checks each tool digest. Receiver qualification is
 required before the built tools replace the Ascent VRX Max binaries.
+
+### Automatic Wi-Fi on Ascent VRX
+
+With a desktop host providing `wifi.usb.policy`, select a USB timeout from 5 to 600 seconds (default 60), enter a network name and WPA2 passphrase, and save for the next boot. Keep the microSD card installed. The receiver stays on USB while it detects a computer. After continuous USB absence for the configured interval, the receiver requests the 2.4 GHz access point. A saved policy does not verify association. Disable automatic Wi-Fi from this page while connected over USB. Max and Pro use their own networking controls.

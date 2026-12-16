@@ -63,6 +63,7 @@ const state = {
   nrHandoffBusy: false, nrHandoffResult: null, epoch: 0,
 };
 function invalidateNetrunnerRead() {
+  state.nrUsbResult = null;
   state.epoch += 1;
   state.netrunner = null; state.netrunnerRequest = null; state.netrunnerLoading = false;
 }
@@ -110,6 +111,70 @@ function wifiOperation(status, id, legacy) {
 }
 
 /* --- NETWORK + top-level page --------------------------------------------- */
+function vrxUsbPolicy(d) {
+  const profile = d.runtime_capabilities?.receiver_profile;
+  return profile?.status === 'matched' && profile.definition_id === 'vrx.classic' &&
+    d.device_name === 'Ascent_VRX' && !!d.classic_phone_handoff;
+}
+
+function vrxStartupControls(d) {
+  const policy = d.classic_phone_handoff.automatic_wifi;
+  const busy = state.netrunnerBusy ? ' disabled' : '';
+  let html = notice('USB takes priority. When no computer is detected for the selected timeout after boot, the receiver starts its Wi-Fi access point.');
+  if (!policy) return html + notice('This desktop build can read the card but cannot configure automatic Wi-Fi.');
+  const saved = policy.enabled === true ? 'Enabled' : policy.enabled === false ? 'Disabled' : 'Not verified';
+  html += kv('Automatic Wi-Fi', saved, false);
+  if (policy.installed && Number.isInteger(policy.usb_timeout_seconds))
+    html += kv('Saved USB timeout', policy.usb_timeout_seconds + ' s', false);
+  if (state.nrUsbResult) html += notice(state.nrUsbResult.text, state.nrUsbResult.ok ? '' : 'error');
+  if (!wifiOperation(d, 'wifi.usb.policy'))
+    return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
+  const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
+  html += `<form id="nrUsbPolicy">
+    <label>USB timeout (seconds)<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" required value="${timeout}"${busy}></label>
+    <label>Network name<input class="text-input" id="nrUsbName" maxlength="32" required autocomplete="off" value="${esc(netrunnerDefaultSsid())}"${busy}></label>
+    <label>WPA2 passphrase<input class="text-input" id="nrUsbPassword" type="password" minlength="8" maxlength="63" required autocomplete="new-password"${busy}></label>
+    <button class="action" type="submit"${busy}>SAVE AND ENABLE ON NEXT BOOT</button>
+    ${policy.enabled ? `<button class="secondary" id="nrUsbDisable" type="button"${busy}>DISABLE AUTOMATIC WI-FI</button>` : ''}
+  </form>`;
+  return html;
+}
+
+function bindVrxUsbPolicy() {
+  const form = $('#nrUsbPolicy');
+  const d = state.netrunner;
+  if (!form || !d || !vrxUsbPolicy(d) || !wifiOperation(d, 'wifi.usb.policy')) return;
+  const boot = d.runtime_capabilities.receiver_session.boot_id;
+  const save = async enabled => {
+    if (state.netrunnerBusy || d !== state.netrunner || (enabled && !form.reportValidity())) return;
+    const request = {enabled, expected_boot_id:boot};
+    if (enabled) Object.assign(request, {usb_timeout_seconds:Number($('#nrUsbSeconds').value),
+      ssid:$('#nrUsbName').value, passphrase:$('#nrUsbPassword').value, channel:6});
+    $('#nrUsbPassword').value = '';
+    state.netrunnerBusy = 'Saving Wi-Fi startup…';
+    state.nrUsbResult = null;
+    render();
+    try {
+      const {ok, data} = await post('startup/usb-policy', request);
+      if (state.netrunner !== d) return;
+      const confirmed = ok && data.ok === true && data.enabled === enabled &&
+        (!enabled || data.usb_timeout_seconds === request.usb_timeout_seconds);
+      state.nrUsbResult = {ok:confirmed, text:confirmed ? (enabled ?
+        'Saved. Restart the receiver without a USB host to use Wi-Fi.' : 'Automatic Wi-Fi disabled.') :
+        data.message || 'Save unconfirmed. Refresh Network before retrying.'};
+    } catch {
+      if (state.netrunner === d) state.nrUsbResult = {ok:false, text:'Save unconfirmed. Refresh Network before retrying.'};
+    } finally {
+      delete request.passphrase;
+      state.netrunnerBusy = null;
+      if (state.netrunner === d) await reloadNetrunner();
+      render();
+    }
+  };
+  form.addEventListener('submit', event => { event.preventDefault(); void save(true); });
+  $('#nrUsbDisable')?.addEventListener('click', () => void save(false));
+}
+
 function netrunnerPanel() {
   const d = state.netrunner;
   if (d === null && !state.netrunnerLoading && !state.netrunnerBusy) reloadNetrunner();
@@ -129,7 +194,7 @@ function netrunnerPanel() {
       profile?.status === 'matched' && [profile.family, profile.definition_id, profile.definition_revision]
         .every(value => typeof value === 'string' && value.length > 0) &&
       (profile.variant == null || (typeof profile.variant === 'string' && profile.variant))) {
-    b += kv('Receiver profile', [profile.family, profile.variant].filter(Boolean).join(' ').toUpperCase(), false);
+    b += kv('Receiver profile', vrxUsbPolicy(d) ? 'Ascent VRX' : [profile.family, profile.variant].filter(Boolean).join(' ').toUpperCase(), false);
   }
   const all = ((d.observed || {}).interfaces) || [];
   const KNOWN = { wlan0: 'Wi-Fi', eth0: 'Wired network', usb0: 'USB to this computer' };
@@ -182,14 +247,16 @@ function netrunnerPanel() {
     if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
     const canSetUpWifi = d.wifi_prepare_available || d.ap_channel_read_available || d.client_join_available || d.scan_available ||
       d.client_disconnect_available || d.client_reconnect_available || d.ap_stop_available;
-    if (canSetUpWifi) {
+    if (vrxUsbPolicy(d)) {
+      details = vrxStartupControls(d);
+    } else if (canSetUpWifi) {
       details += `<div class="toolbar"><button class="secondary" id="nrWifiSetup" type="button"
         aria-expanded="${state.nrWifiSetupOpen}"${state.netrunnerBusy ? ' disabled' : ''}>
         ${state.nrWifiSetupOpen ? 'CLOSE WI-FI SETUP' : 'SET UP WI-FI'}</button></div>`;
     } else {
       details += notice('Wi-Fi setup is unavailable for this receiver.');
     }
-    if (state.nrWifiSetupOpen) {
+    if (state.nrWifiSetupOpen && !vrxUsbPolicy(d)) {
       const busy = state.netrunnerBusy ? ' disabled' : '';
       const clientAvailable = wifiOperation(d, 'wifi.client.prepare', d.wifi_prepare_available) ||
         wifiOperation(d, 'wifi.client.scan', d.scan_available);
@@ -651,6 +718,7 @@ async function updateNetrunnerStartup(applyNow) {
 
 /* --- binding -------------------------------------------------------------- */
 function bindNetrunner() {
+  bindVrxUsbPolicy();
   async function updateRtsp(action, body) {
     if (state.nrRtspBusy) return;
     state.nrRtspBusy = action;
