@@ -150,6 +150,8 @@ function vrxStartupControls(d, client = false) {
     html += kv('Saved mode', policy.mode === 'CLIENT' ? 'Client' : 'Access point', false);
   if (policy.installed && Number.isInteger(policy.usb_timeout_seconds))
     html += kv('Saved USB timeout', policy.usb_timeout_seconds + ' s', false);
+  if (policy.installed && policy.usb_timeout_seconds !== 60 && Number.isInteger(policy.usb_timeout_seconds))
+    html += notice('To restore the 60 s default, set USB connection timeout to 60 in Advanced before saving.');
   if (!wifiOperation(d, 'wifi.usb.policy'))
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
   const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
@@ -158,6 +160,10 @@ function vrxStartupControls(d, client = false) {
   if (client) fields += `<label><input id="nrUsbHidden" type="checkbox"${busy}> Hidden network</label>`;
   if (advancedOn())
     fields += kvControl('USB connection timeout (s)', `<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" value="${timeout}"${busy}>`);
+  if (policy.rtsp_supported === true) {
+    fields += `<label><input id="nrUsbRtsp" type="checkbox"${policy.rtsp_enabled === true ? ' checked' : ''}${busy}> Start RTSP on the next and subsequent boots</label>`;
+    fields += notice('Save and Enable applies this choice with Wi-Fi. Clear it and save again to remove RTSP startup. Use a trusted network. Anyone on it may view the feed. Streaming may interrupt SD recording.');
+  }
   html += `<form id="nrUsbPolicy">${fields}
     <button class="action" id="nrUsbSave" type="button"${busy}>SAVE AND ENABLE ON NEXT BOOT</button>
     ${policy.enabled ? `<button class="secondary" id="nrUsbDisable" type="button"${busy}>DISABLE AUTOMATIC WI-FI</button>` : ''}
@@ -183,6 +189,11 @@ function bindVrxUsbPolicy() {
       const saved = d.classic_phone_handoff?.automatic_wifi?.usb_timeout_seconds;
       Object.assign(request, {usb_timeout_seconds:field ? Number(field.value) : (Number.isInteger(saved) ? saved : 60),
         ssid:$('#nrUsbName').value, passphrase:$('#nrUsbPassword').value});
+      if (d.classic_phone_handoff.automatic_wifi.rtsp_supported === true) {
+        const option = $('#nrUsbRtsp');
+        if (!option) return;
+        request.rtsp_enabled = option.checked;
+      }
       if (client) Object.assign(request, {mode:'CLIENT', hidden:$('#nrUsbHidden').checked});
       else request.channel = 6;
     }
@@ -199,10 +210,13 @@ function bindVrxUsbPolicy() {
       const {ok, data} = await post('startup/usb-policy', request);
       if (state.netrunner !== d) return;
       const confirmed = ok && data.ok === true && data.enabled === enabled &&
+        (!Object.hasOwn(request,'rtsp_enabled') || data.rtsp_enabled === request.rtsp_enabled) &&
         (!enabled || (data.usb_timeout_seconds === request.usb_timeout_seconds &&
           (client ? data.mode === 'CLIENT' : data.mode == null || data.mode === 'AP')));
       state.nrUsbResult = {session, ok:confirmed, text:confirmed ? (enabled ?
-        (client ? 'Client' : 'Access point') + ' saved and enabled. Restart without a USB host. Wi-Fi starts after ' + request.usb_timeout_seconds + ' seconds.' : 'Automatic Wi-Fi disabled.') :
+        (client ? 'Client' : 'Access point') + ' saved and enabled. Restart without a USB host. Wi-Fi starts after ' + request.usb_timeout_seconds + ' seconds.'
+        + (request.rtsp_enabled === true ? ' RTSP startup saved. Verify after restart.' :
+          request.rtsp_enabled === false ? ' RTSP startup is off for next boot.' : '') : 'Automatic Wi-Fi disabled.') :
         (!data.ok && data.message) || 'Save unconfirmed. Refresh Network before retrying.'};
     } catch {
       if (state.netrunner === d) state.nrUsbResult = {session, ok:false, text:'Save unconfirmed. Refresh Network before retrying.'};
@@ -451,14 +465,26 @@ function netrunnerPanel() {
         : sd?.mounted === false ? 'Insert a writable FAT32 or exFAT SD card' : 'Not observed', false);
       const profiles = {spectator60: '60 fps spectator profile', stock: 'Stock receiver stream'};
       const profile = Object.hasOwn(profiles, handoff.running_profile) ? profiles[handoff.running_profile] : 'Not verified';
-      body += kv('Running stream', profile, false);
+      body += kv('Running stream profile', profile, false);
       const assets = {verified: 'Verified', absent: 'Not installed', unverified: 'Not verified'};
       body += kv('Wi-Fi files', Object.hasOwn(assets, handoff.wifi_assets)
         ? assets[handoff.wifi_assets] : 'Not observed', false);
       b += body;
     }
+    const rtsp = handoff?.rtsp;
+    let diagnostics = '';
+    if (rtsp) {
+      const observed = (value, yes, no) => value === true ? yes : value === false ? no : 'Unknown';
+      diagnostics = panel('RTSP STARTUP',
+        kv('Saved startup', observed(handoff.automatic_wifi?.rtsp_enabled, 'Enabled', 'Disabled'), false)
+        + kv('Profile running', observed(rtsp.running, 'Yes', 'No'), false)
+        + kv('TCP port 554', observed(rtsp.listening, 'Listening', 'No listener'), false)
+        + notice((rtsp.failed ? 'Startup failed. The receiver fell back to stock. ' : '')
+          + (handoff.automatic_wifi?.rtsp_supported ? 'Select Set Up Wi-Fi, then AP or Client to change RTSP. ' : '')
+          + 'Refresh Network to check again. A listening port alone cannot confirm video. Check /live.ch01 with a linked VTX.'));
+    }
     return panel('NETWORK', b) + panel('VRX WI-FI', details)
-      + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
+      + startupPanel + diagnostics + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }

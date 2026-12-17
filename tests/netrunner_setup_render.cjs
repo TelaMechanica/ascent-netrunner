@@ -133,6 +133,12 @@ function widget() {
       operations:{'wifi.usb.policy':{available:true}}}})`);
   const closed = vrx.run('netrunnerPanel()');
   assert.match(closed,/Ascent VRX/);
+  assert.doesNotMatch(closed,/RTSP STARTUP/);
+  for (const [running,listening,expected] of [[true,false,/Profile running.*Yes.*No listener/s],
+      [false,true,/Profile running.*No.*Listening/s],[null,null,/Unknown.*Unknown/s]]) {
+    vrx.run('state.netrunner.classic_phone_handoff.rtsp='+JSON.stringify({running,listening}));
+    assert.match(vrx.run('netrunnerPanel()').split('RTSP STARTUP')[1],expected);
+  }
   assert.match(closed,/SET UP WI-FI/);
   assert.doesNotMatch(closed,/nrUsbPolicy|PHONE HANDOFF|WI-FI ACCESS POINT|Running stream/);
   vrx.handlers['#nrWifiSetup']();
@@ -148,6 +154,10 @@ function widget() {
   assert.deepEqual(vrx.calls, []);
   const html = vrx.run('netrunnerPanel()');
   assert.match(html,/SAVE AND ENABLE ON NEXT BOOT/);
+  assert.doesNotMatch(html,/nrUsbRtsp/);
+  vrx.run('Object.assign(state.netrunner.classic_phone_handoff.automatic_wifi,{rtsp_supported:true,rtsp_enabled:true})');
+  assert.match(vrx.run('netrunnerPanel()'),/id="nrUsbRtsp" type="checkbox" checked/);
+  vrx.run('state.netrunner.classic_phone_handoff.automatic_wifi.rtsp_supported=false');
   assert.doesNotMatch(html,/TURN ON ACCESS POINT|nrUsbDisable|PHONE HANDOFF|WI-FI ACCESS POINT/);
   assert.match(html,/type="password"/);
   assert.match(html,/id="nrUsbName"/);
