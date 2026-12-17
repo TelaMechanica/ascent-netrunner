@@ -131,22 +131,32 @@ function widget() {
       receiver_profile:{status:'matched',definition_id:'vrx.classic',family:'classic',definition_revision:'1'},
       receiver_session:{receiver_id:'fixture',boot_id:'fixture-boot'},
       operations:{'wifi.usb.policy':{available:true}}}})`);
+  const closed = vrx.run('netrunnerPanel()');
+  assert.match(closed,/Ascent VRX/);
+  assert.match(closed,/SET UP WI-FI/);
+  assert.doesNotMatch(closed,/nrUsbPolicy|PHONE HANDOFF|WI-FI ACCESS POINT|Running stream/);
+  vrx.handlers['#nrWifiSetup']();
+  const setup = vrx.run('netrunnerPanel()');
+  assert.match(setup,/CLIENT · JOIN A NETWORK/);
+  assert.match(setup,/AP · CREATE AN ACCESS POINT/);
+  // The released host only offers boot policy. Never dispatch a live Max
+  // operation to that host. Available client operations use the common flow.
+  assert.match(setup,/disabled>CLIENT/);
+  vrx.handlers['#nrSetupClient']();
+  assert.deepEqual(vrx.calls, []);
+  vrx.handlers['#nrSetupAp']();
+  assert.deepEqual(vrx.calls, []);
   const html = vrx.run('netrunnerPanel()');
-  assert.match(html,/Ascent VRX/);
   assert.match(html,/SAVE AND ENABLE ON NEXT BOOT/);
-  assert.doesNotMatch(html,/TURN ON ACCESS POINT|setup is unavailable|nrUsbDisable|JOIN A NETWORK/);
-  // Confusing internal "PHONE HANDOFF" terminology is retired for the actual
-  // function, and the first-generation access point mirrors the Max setup:
-  // network name + WPA2 passphrase. Initial setup (no installed policy) pre-fills
-  // the Caddx default (12345678).
-  assert.doesNotMatch(html,/PHONE HANDOFF/);
-  assert.match(html,/WI-FI ACCESS POINT/);
+  assert.doesNotMatch(html,/TURN ON ACCESS POINT|nrUsbDisable|PHONE HANDOFF|WI-FI ACCESS POINT/);
+  assert.match(html,/type="password"/);
   assert.match(html,/id="nrUsbName"/);
   assert.match(html,/id="nrUsbPassword"[^>]+value="12345678"/);
   // The only first-generation addition, the USB timeout, is in the advanced
   // section and therefore hidden by default.
   assert.doesNotMatch(html,/id="nrUsbSeconds"/);
   vrx.run("document.querySelector = (s => s === '#advanced' ? {checked:true} : null)");
+  assert.match(vrx.run('netrunnerPanel()'),/Running stream/);
   assert.match(vrx.run('netrunnerPanel()'),/id="nrUsbSeconds"[^>]+value="60"/);
   vrx.run('document.querySelector = (s => null)');
   vrx.run('state.netrunner.classic_phone_handoff.automatic_wifi={installed:true,enabled:true,usb_timeout_seconds:45}');
@@ -156,7 +166,11 @@ function widget() {
   assert.match(edit,/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
   assert.doesNotMatch(edit,/id="nrUsbPassword"[^>]+value="12345678"/);
   assert.match(edit,/id="nrUsbPassword"[^>]+value=""/);
-  vrx.run('state.netrunner.runtime_capabilities.receiver_session=null');
+  vrx.run("state.netrunner.runtime_capabilities.operations['wifi.client.prepare'] = {available:true}");
+  assert.doesNotMatch(vrx.run('netrunnerPanel()'),/disabled>CLIENT/);
+  vrx.handlers['#nrSetupClient']();
+  assert.deepEqual(JSON.parse(JSON.stringify(vrx.calls)), [['wifi/prepare', 'CLIENT']]);
+  vrx.run("state.nrWifiSetupMode = 'AP'; state.netrunner.runtime_capabilities.receiver_session=null");
   assert.doesNotMatch(vrx.run('netrunnerPanel()'),/nrUsbPolicy/);
   for (const name of ['Ascent_VRX_max_HF','Ascent_VRX_max_WF','Ascent_VRX_Pro']) {
     vrx.run("state.netrunner.runtime_capabilities.receiver_session={boot_id:'b',receiver_id:'r'};state.netrunner.device_name="+JSON.stringify(name));

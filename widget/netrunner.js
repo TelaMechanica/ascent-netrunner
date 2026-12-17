@@ -123,6 +123,15 @@ function vrxUsbPolicy(d) {
     d.device_name === 'Ascent_VRX' && !!d.classic_phone_handoff;
 }
 
+function apCredentials(ssidId, passwordId, ssid, initial, disabled) {
+  return `<label>Network name <input id="${ssidId}" class="text-input" required maxlength="32"
+      autocomplete="off" value="${esc(ssid)}"${disabled}></label>
+    <label>WPA2 passphrase <input id="${passwordId}" class="text-input" type="password"
+      autocomplete="off" minlength="8" maxlength="63" required
+      placeholder="${initial ? '8 to 63 characters' : 'Re-enter to save changes'}"
+      value="${initial ? esc(NR_DEFAULT_AP_PASSPHRASE) : ''}"${disabled}></label>`;
+}
+
 function vrxStartupControls(d) {
   const policy = d.classic_phone_handoff.automatic_wifi;
   const busy = state.netrunnerBusy ? ' disabled' : '';
@@ -136,15 +145,7 @@ function vrxStartupControls(d) {
   if (!wifiOperation(d, 'wifi.usb.policy'))
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
   const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
-  // Mirror the Max access-point setup (network name + WPA2 passphrase). As on the
-  // Max, the Caddx default password is only filled for INITIAL setup; once a
-  // policy is installed the field stays blank so re-saving never clobbers the
-  // operator's existing password, and the saved USB timeout is preserved. The
-  // only first-generation addition is the USB timeout, kept in the advanced
-  // section; without it the saved default is 60 s.
-  const initial = !policy.installed;
-  let fields = kvControl('Network name', `<input class="text-input" id="nrUsbName" maxlength="32" required autocomplete="off" value="${esc(netrunnerDefaultSsid())}"${busy}>`)
-    + kvControl('WPA2 passphrase', `<input class="text-input" id="nrUsbPassword" maxlength="63" required autocomplete="off" spellcheck="false" placeholder="${initial ? '8 to 63 characters' : 'Re-enter to change; current password is kept until you save'}" value="${initial ? esc(NR_DEFAULT_AP_PASSPHRASE) : ''}"${busy}>`);
+  let fields = apCredentials('nrUsbName', 'nrUsbPassword', netrunnerDefaultSsid(), !policy.installed, busy);
   if (advancedOn())
     fields += kvControl('USB connection timeout (s)', `<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" value="${timeout}"${busy}>`);
   html += `<form id="nrUsbPolicy">${fields}
@@ -159,6 +160,7 @@ function bindVrxUsbPolicy() {
   const d = state.netrunner;
   if (!form || !d || !vrxUsbPolicy(d) || !wifiOperation(d, 'wifi.usb.policy')) return;
   const boot = d.runtime_capabilities.receiver_session.boot_id;
+  form.addEventListener('input', () => { form.dataset.edited = '1'; });
   const save = async enabled => {
     if (state.netrunnerBusy || d !== state.netrunner || (enabled && !form.reportValidity())) return;
     const request = {enabled, expected_boot_id:boot};
@@ -267,20 +269,20 @@ function netrunnerPanel() {
     if(Number.isInteger(wifi.width_mhz))details+=kv('Channel width',wifi.width_mhz+' MHz',false);
     const canSetUpWifi = d.wifi_prepare_available || d.ap_channel_read_available || d.client_join_available || d.scan_available ||
       d.client_disconnect_available || d.client_reconnect_available || d.ap_stop_available;
-    if (vrxUsbPolicy(d)) {
-      details = vrxStartupControls(d);
-    } else if (canSetUpWifi) {
+    const usb = vrxUsbPolicy(d);
+    if (usb || canSetUpWifi) {
       details += `<div class="toolbar"><button class="secondary" id="nrWifiSetup" type="button"
         aria-expanded="${state.nrWifiSetupOpen}"${state.netrunnerBusy ? ' disabled' : ''}>
         ${state.nrWifiSetupOpen ? 'CLOSE WI-FI SETUP' : 'SET UP WI-FI'}</button></div>`;
     } else {
       details += notice('Wi-Fi setup is unavailable for this receiver.');
     }
-    if (state.nrWifiSetupOpen && !vrxUsbPolicy(d)) {
+    if (state.nrWifiSetupOpen) {
       const busy = state.netrunnerBusy ? ' disabled' : '';
       const clientAvailable = wifiOperation(d, 'wifi.client.prepare', d.wifi_prepare_available) ||
         wifiOperation(d, 'wifi.client.scan', d.scan_available);
-      const apAvailable = wifiOperation(d, 'wifi.ap.channels', d.ap_channel_read_available) &&
+      const apAvailable = usb ? wifiOperation(d, 'wifi.usb.policy') :
+        wifiOperation(d, 'wifi.ap.channels', d.ap_channel_read_available) &&
         (d.observed_wifi_mode === 'AP' || wifiOperation(d, 'wifi.ap.prepare', d.wifi_prepare_available));
       details += notice('Use a 2.4 GHz Wi-Fi network.');
       details += `<div class="toolbar">
@@ -289,6 +291,10 @@ function netrunnerPanel() {
         <button class="secondary" id="nrSetupAp" type="button"
           aria-pressed="${state.nrWifiSetupMode === 'AP'}"${apAvailable ? busy : ' disabled'}>AP · CREATE AN ACCESS POINT</button>
       </div>`;
+      if (usb && !clientAvailable && wifiOperation(d, 'wifi.usb.policy'))
+        details += notice('This installation supports access point startup only. Joining an existing network is unavailable.');
+      if (usb && !apAvailable)
+        details += notice(d.classic_phone_handoff.automatic_wifi?.message || 'Refresh Network to verify the receiver and microSD card.');
       if (state.netrunnerBusy) details += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
       if (state.nrWifiSetupError) details += notice(state.nrWifiSetupError, 'error');
       if (state.nrWifiSetupMode === 'CLIENT') {
@@ -322,7 +328,9 @@ function netrunnerPanel() {
           </form>`;
         }
       }
-      if (state.nrWifiSetupMode === 'AP') {
+      if (state.nrWifiSetupMode === 'AP' && usb) {
+        details += vrxStartupControls(d);
+      } else if (state.nrWifiSetupMode === 'AP') {
         const apChannels = (wifiOperation(d, 'wifi.ap.start', d.ap_start_available) ||
           wifiOperation(d, 'wifi.ap.update', d.ap_update_available)) && Array.isArray(state.nrEmbeddedApChannels)
           ? state.nrEmbeddedApChannels.filter(channel => Number.isInteger(channel) && channel >= 1 && channel <= 13) : [];
@@ -340,10 +348,7 @@ function netrunnerPanel() {
                                                  apChannels.includes(6) ? 6 : apChannels[0]};
           const disabled = state.netrunnerBusy ? ' disabled' : '';
           details += `<form id="nrEmbeddedApForm">
-            <label>Network name <input id="nrEmbeddedApSsid" class="text-input" required value="${esc(draft.ssid)}"${disabled}></label>
-            <label>WPA2 passphrase <input id="nrEmbeddedApPassword" class="text-input" type="password"
-              autocomplete="off" minlength="8" maxlength="63" required
-              value="${d.observed_wifi_mode === 'AP' ? '' : '12345678'}"${disabled}></label>
+            ${apCredentials('nrEmbeddedApSsid', 'nrEmbeddedApPassword', draft.ssid, d.observed_wifi_mode !== 'AP', disabled)}
             <label>Channel <select id="nrEmbeddedApChannel" class="text-input"${disabled}>
               ${apChannels.map(channel => `<option value="${channel}"${channel === draft.channel ? ' selected' : ''}>${channel}</option>`).join('')}
             </select></label>
@@ -407,8 +412,7 @@ function netrunnerPanel() {
       startupPanel = panel('WI-FI STARTUP', body);
     }
     const handoff = d.classic_phone_handoff;
-    let handoffPanel = '';
-    if (handoff) {
+    if (handoff && advancedOn()) {
       const sd = handoff.sd;
       const supported = sd?.filesystem === 'vfat' || sd?.filesystem === 'exfat';
       let body = kv('SD card', supported && sd.writable === true
@@ -421,10 +425,10 @@ function netrunnerPanel() {
       const assets = {verified: 'Verified', absent: 'Not installed', unverified: 'Not verified'};
       body += kv('Wi-Fi files', Object.hasOwn(assets, handoff.wifi_assets)
         ? assets[handoff.wifi_assets] : 'Not observed', false);
-      handoffPanel = panel('WI-FI ACCESS POINT', body);
+      b += body;
     }
     return panel('NETWORK', b) + panel('VRX WI-FI', details)
-      + handoffPanel + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
+      + startupPanel + (d.rtsp_settings_available ? nrRtspPanel() : '');
   }
   return panel('NETWORK', b) + netrunnerWifiPanel(d) + netrunnerUsbHandoffPanel(d) + nrRtspPanel();
 }
@@ -956,6 +960,16 @@ function bindNetrunner() {
   const startWifiSetup = async mode => {
     if (state.netrunnerBusy) return;
     const d = state.netrunner;
+    if (vrxUsbPolicy(d)) {
+      if (mode === 'CLIENT' && !wifiOperation(d, 'wifi.client.prepare') && !wifiOperation(d, 'wifi.client.scan')) return;
+      if (mode === 'AP') {
+        if (!wifiOperation(d, 'wifi.usb.policy')) return;
+        state.nrWifiSetupMode = mode;
+        state.nrWifiSetupError = null;
+        render();
+        return;
+      }
+    }
     state.nrWifiSetupMode = mode;
     state.nrWifiSetupError = null;
     state.nrEmbeddedApChannelError = null;
@@ -1155,6 +1169,8 @@ $('#advanced')?.addEventListener('change', () => render());
 render();
 setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
     && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
+    && !$('#nrUsbPolicy')?.contains(document.activeElement)
+    && !$('#nrUsbPolicy')?.dataset?.edited
     && !$('#nrEmbeddedApPassword')?.value && !$('#nrStartupPolicyForm')?.contains(document.activeElement)
     && !$('#nrStartupPassword')?.value) reloadNetrunner(); }, 15000);
 
