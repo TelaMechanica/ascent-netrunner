@@ -155,7 +155,7 @@ function vrxStartupControls(d, client = false) {
   if (advancedOn())
     fields += kvControl('USB connection timeout (s)', `<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" value="${timeout}"${busy}>`);
   html += `<form id="nrUsbPolicy">${fields}
-    <button class="action" type="submit"${busy}>SAVE AND ENABLE ON NEXT BOOT</button>
+    <button class="action" id="nrUsbSave" type="button"${busy}>SAVE AND ENABLE ON NEXT BOOT</button>
     ${policy.enabled ? `<button class="secondary" id="nrUsbDisable" type="button"${busy}>DISABLE AUTOMATIC WI-FI</button>` : ''}
   </form>`;
   return html;
@@ -183,7 +183,10 @@ function bindVrxUsbPolicy() {
       else request.channel = 6;
     }
     $('#nrUsbPassword').value = '';
-    state.netrunnerBusy = 'Saving Wi-Fi startup…';
+    // A periodic read started before the click must not discard the receipt.
+    state.netrunnerRequest = null;
+    state.netrunnerLoading = false;
+    state.netrunnerBusy = enabled ? 'Saving Wi-Fi startup…' : 'Disabling automatic Wi-Fi…';
     state.nrUsbResult = null;
     render();
     try {
@@ -193,18 +196,21 @@ function bindVrxUsbPolicy() {
         (!enabled || (data.usb_timeout_seconds === request.usb_timeout_seconds &&
           (!client || data.mode === 'CLIENT')));
       state.nrUsbResult = {ok:confirmed, text:confirmed ? (enabled ?
-        'Saved. Restart the receiver without a USB host to use Wi-Fi.' : 'Automatic Wi-Fi disabled.') :
+        (client ? 'Client' : 'Access point') + ' saved and enabled. Restart without a USB host. Wi-Fi starts after ' + request.usb_timeout_seconds + ' seconds.' : 'Automatic Wi-Fi disabled.') :
         data.message || 'Save unconfirmed. Refresh Network before retrying.'};
     } catch {
       if (state.netrunner === d) state.nrUsbResult = {ok:false, text:'Save unconfirmed. Refresh Network before retrying.'};
     } finally {
       delete request.passphrase;
       state.netrunnerBusy = null;
-      if (state.netrunner === d) await reloadNetrunner();
+      if (state.netrunner === d) { render(); await reloadNetrunner(); }
       render();
     }
   };
-  form.addEventListener('submit', event => { event.preventDefault(); void save(true); });
+  // Embedded views disallow native form submission. Dispatch through the
+  // reviewed API directly, retaining the same browser validation in save().
+  form.addEventListener('submit', event => event.preventDefault());
+  $('#nrUsbSave')?.addEventListener('click', () => void save(true));
   $('#nrUsbDisable')?.addEventListener('click', () => void save(false));
 }
 

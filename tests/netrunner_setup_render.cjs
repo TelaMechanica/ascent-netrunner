@@ -202,7 +202,8 @@ function widget() {
   vrx.run(`
     globalThis.__submit = null; globalThis.__posted = null;
     globalThis.__els = {'#nrUsbPolicy': {reportValidity: () => true,
-        addEventListener: (ev, h) => { if (ev === 'submit') globalThis.__submit = h; }},
+        addEventListener: () => {}},
+      '#nrUsbSave': {addEventListener: (ev, h) => { if (ev === 'click') globalThis.__submit = h; }},
       '#nrUsbName': {value: 'MYNET'}, '#nrUsbPassword': {value: 'operatorpw'},
       '#nrUsbSeconds': null, '#nrUsbDisable': null, '#advanced': null};
     document.querySelector = (s) => (s in globalThis.__els ? globalThis.__els[s] : null);
@@ -212,6 +213,7 @@ function widget() {
     bindVrxUsbPolicy(); __submit({preventDefault(){}});
   `);
   await new Promise(resolve => setImmediate(resolve));
+  assert.match(vrx.run('state.nrUsbResult.text'), /Access point saved and enabled.*45 seconds/);
   const hidden = vrx.run('globalThis.__posted');
   assert.equal(hidden.route, 'startup/usb-policy');
   assert.equal(hidden.body.enabled, true);
@@ -238,8 +240,10 @@ function widget() {
   w.handlers['#nrSetupClient']();
   assert.deepEqual(w.calls, []);
   assert.match(w.run('netrunnerPanel()'),/nrUsbHidden/);
+  assert.match(w.run('netrunnerPanel()'),/id="nrUsbSave" type="button"/);
   w.run(`globalThis.fields = {
-    '#nrUsbPolicy': {reportValidity:()=>true,addEventListener:(k,h)=>{if(k==='submit') globalThis.submit=h;}},
+    '#nrUsbPolicy': {reportValidity:()=>true,addEventListener:()=>{}},
+    '#nrUsbSave': {addEventListener:(k,h)=>{if(k==='click') globalThis.submit=h;}},
     '#nrUsbName':{value:'fixture'}, '#nrUsbPassword':{value:'fixture-only'}, '#nrUsbHidden':{checked:true}};
     document.querySelector=s=>fields[s]||null;
     post=async (route, body)=>{globalThis.payload=JSON.stringify([route,body]);return {ok:true,data:{enabled:true,mode:'CLIENT',usb_timeout_seconds:45,ok:true}}};
