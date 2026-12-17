@@ -166,7 +166,14 @@ function widget() {
   assert.match(edit,/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
   assert.doesNotMatch(edit,/id="nrUsbPassword"[^>]+value="12345678"/);
   assert.match(edit,/id="nrUsbPassword"[^>]+value=""/);
-  vrx.run("state.netrunner.runtime_capabilities.operations['wifi.client.prepare'] = {available:true}");
+  vrx.run("state.netrunner.runtime_capabilities.operations['wifi.client.startup'] = {available:true}");
+  vrx.handlers['#nrSetupClient']();
+  const startupClient = vrx.run('netrunnerPanel()');
+  assert.match(startupClient, /nrUsbHidden/);
+  assert.match(startupClient, /id="nrUsbPassword"[^>]*value=""/);
+  assert.doesNotMatch(startupClient, /12345678|RESCAN NETWORKS/);
+  assert.deepEqual(vrx.calls, []);
+  vrx.run("delete state.netrunner.runtime_capabilities.operations['wifi.client.startup']; state.netrunner.runtime_capabilities.operations['wifi.client.prepare'] = {available:true}");
   assert.doesNotMatch(vrx.run('netrunnerPanel()'),/disabled>CLIENT/);
   vrx.handlers['#nrSetupClient']();
   assert.deepEqual(JSON.parse(JSON.stringify(vrx.calls)), [['wifi/prepare', 'CLIENT']]);
@@ -213,3 +220,31 @@ function widget() {
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(vrx.run('globalThis.__posted').body.usb_timeout_seconds, 120);
 })().catch(error => { console.error(error); process.exitCode = 1; });
+
+// The shared client form stages a boot policy on the first generation. It
+// must never prepare the live Max radio or send the AP default password.
+(async () => {
+  const w = widget();
+  w.run(`Object.assign(state.netrunner,{device_name:'Ascent_VRX',
+    classic_phone_handoff:{automatic_wifi:{installed:true,enabled:true,usb_timeout_seconds:45}},
+    runtime_capabilities:{schema:'ascent.widget.runtime-capabilities.v1',
+      receiver_profile:{status:'matched',definition_id:'vrx.classic',family:'classic',definition_revision:'1'},
+      receiver_session:{receiver_id:'fixture',boot_id:'fixture-boot'},
+      operations:{'wifi.usb.policy':{available:true},'wifi.client.startup':{available:true}}}})`);
+  w.handlers['#nrWifiSetup']();
+  w.handlers['#nrSetupClient']();
+  assert.deepEqual(w.calls, []);
+  assert.match(w.run('netrunnerPanel()'),/nrUsbHidden/);
+  w.run(`globalThis.fields = {
+    '#nrUsbPolicy': {reportValidity:()=>true,addEventListener:(k,h)=>{if(k==='submit') globalThis.submit=h;}},
+    '#nrUsbName':{value:'fixture'}, '#nrUsbPassword':{value:'fixture-only'}, '#nrUsbHidden':{checked:true}};
+    document.querySelector=s=>fields[s]||null;
+    post=async (route, body)=>{globalThis.payload=JSON.stringify([route,body]);return {ok:true,data:{enabled:true,mode:'CLIENT',usb_timeout_seconds:45,ok:true}}};
+    bindVrxUsbPolicy(); submit({preventDefault(){}});`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(w.run('payload')),['startup/usb-policy',{
+    enabled:true, expected_boot_id:'fixture-boot',usb_timeout_seconds:45,ssid:'fixture',
+    passphrase:'fixture-only',hidden:true,mode:'CLIENT'}]);
+  assert.equal(w.run("fields['#nrUsbPassword'].value"),'');
+  assert.equal(w.run('state.nrUsbResult.ok'),true);
+})().catch(error => {console.error(error); process.exitCode = 1;});
