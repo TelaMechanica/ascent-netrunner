@@ -22,7 +22,7 @@ function widget() {
   const run = script => vm.runInContext(script, context);
   run(`
     render = () => {};
-    reloadNetrunner = async () => {};
+    globalThis.realReload = reloadNetrunner; reloadNetrunner = async () => {};
     state.netrunner = {reachable: true, network_read_only: true, observed: {interfaces: []},
       wifi_prepare_available: true, ap_channel_read_available: true, ap_start_available: true,
       device_name:'Ascent_VRX_max_WF', serial_number:'FIXTURE'};
@@ -236,7 +236,12 @@ function widget() {
       receiver_profile:{status:'matched',definition_id:'vrx.classic',family:'classic',definition_revision:'1'},
       receiver_session:{receiver_id:'fixture',boot_id:'fixture-boot'},
       operations:{'wifi.usb.policy':{available:true},'wifi.client.startup':{available:true}}}})`);
+  const stale = w.run(`getJson=()=>new Promise(resolve=>{globalThis.finishRead=resolve}); realReload()`);
   w.handlers['#nrWifiSetup']();
+  w.run('finishRead({ok:false}); globalThis.polls=0; reloadNetrunner=async()=>{polls++}; pollNetwork()');
+  await stale;
+  assert.equal(w.run('polls'),0);
+  assert.equal(w.run('state.netrunner.reachable'),true);
   w.handlers['#nrSetupClient']();
   assert.deepEqual(w.calls, []);
   assert.match(w.run('netrunnerPanel()'),/nrUsbHidden/);
@@ -254,4 +259,30 @@ function widget() {
     passphrase:'fixture-only',hidden:true,mode:'CLIENT'}]);
   assert.equal(w.run("fields['#nrUsbPassword'].value"),'');
   assert.equal(w.run('state.nrUsbResult.ok'),true);
+  await w.run("globalThis.original=state.netrunner; getJson=async()=>{throw Error('offline')}; realReload()");
+  assert.match(w.run('netrunnerPanel()'), /Client saved and enabled/);
+  assert.match(w.run('netrunnerPanel()'), /Network status could not be read/);
+  await w.run('getJson=async()=>({ok:true,data:original}); realReload()');
+  w.run(`globalThis.saves = 0;
+    post=()=>new Promise(resolve=>{saves++; globalThis.reply=resolve});
+    submit(); submit();`);
+  assert.equal(w.run('saves'),1);
+  await w.run("globalThis.reads=0; getJson=async()=>{reads++;return {ok:false}}; realReload()");
+  assert.equal(w.run('reads'),0);
+  assert.match(w.run('netrunnerPanel()'), /Saving Wi-Fi startup/);
+  assert.doesNotMatch(w.run('netrunnerPanel()'), /Network status could not be read/);
+  w.run("reply({ok:true,data:{ok:false,message:'Save refused. Receiver busy.'}})");
+  await new Promise(resolve => setImmediate(resolve));
+  await w.run("getJson=async()=>{throw Error('offline')}; realReload()");
+  assert.match(w.run('netrunnerPanel()'), /Save refused. Receiver busy/);
+  assert.equal(w.run('saves'),1);
+  await w.run('getJson=async()=>({ok:true,data:original}); realReload()');
+  w.run("post=async()=>{throw Error('response lost')}; submit()");
+  await new Promise(resolve => setImmediate(resolve));
+  await w.run(`getJson=async()=>({ok:true,data:{reachable:false,runtime_capabilities:{
+    receiver_session:{receiver_id:null,boot_id:null}}}}); realReload()`);
+  assert.match(w.run('netrunnerPanel()'), /Save unconfirmed/);
+  await w.run(`getJson=async()=>({ok:true,data:{reachable:true,runtime_capabilities:{
+    receiver_session:{receiver_id:'other',boot_id:'other'}}}}); realReload()`);
+  assert.equal(w.run('state.nrUsbResult'),null);
 })().catch(error => {console.error(error); process.exitCode = 1;});

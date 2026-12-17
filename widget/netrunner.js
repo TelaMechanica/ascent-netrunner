@@ -83,12 +83,17 @@ async function post(route, body) {
 }
 
 async function reloadNetrunner() {
-  if (state.netrunnerLoading) return;
+  if (state.netrunnerLoading || state.nrUsbSaving) return;
   const request = { epoch: state.epoch };
   state.netrunnerRequest = request; state.netrunnerLoading = true;
   try {
     const { ok, data } = await getJson('/status');
     if (state.netrunnerRequest !== request || request.epoch !== state.epoch) return;
+    const session = data?.runtime_capabilities?.receiver_session;
+    const last = state.nrUsbResult?.session;
+    if (ok && last && ((session?.receiver_id && last.receiver_id !== session.receiver_id) ||
+        (session?.boot_id && last.boot_id !== session.boot_id)))
+      state.nrUsbResult = null;
     state.netrunner = (ok && data && !data.error)
       ? data
       : { reachable: false, reason: data?.reason || data?.message || data?.error || 'Network status could not be read.' };
@@ -145,7 +150,6 @@ function vrxStartupControls(d, client = false) {
     html += kv('Saved mode', policy.mode === 'CLIENT' ? 'Client' : 'Access point', false);
   if (policy.installed && Number.isInteger(policy.usb_timeout_seconds))
     html += kv('Saved USB timeout', policy.usb_timeout_seconds + ' s', false);
-  if (state.nrUsbResult) html += notice(state.nrUsbResult.text, state.nrUsbResult.ok ? '' : 'error');
   if (!wifiOperation(d, 'wifi.usb.policy'))
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
   const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
@@ -187,6 +191,8 @@ function bindVrxUsbPolicy() {
     state.netrunnerRequest = null;
     state.netrunnerLoading = false;
     state.netrunnerBusy = enabled ? 'Saving Wi-Fi startup…' : 'Disabling automatic Wi-Fi…';
+    const session = d.runtime_capabilities.receiver_session;
+    state.nrUsbSaving = true;
     state.nrUsbResult = null;
     render();
     try {
@@ -194,13 +200,14 @@ function bindVrxUsbPolicy() {
       if (state.netrunner !== d) return;
       const confirmed = ok && data.ok === true && data.enabled === enabled &&
         (!enabled || (data.usb_timeout_seconds === request.usb_timeout_seconds &&
-          (!client || data.mode === 'CLIENT')));
-      state.nrUsbResult = {ok:confirmed, text:confirmed ? (enabled ?
+          (client ? data.mode === 'CLIENT' : data.mode == null || data.mode === 'AP')));
+      state.nrUsbResult = {session, ok:confirmed, text:confirmed ? (enabled ?
         (client ? 'Client' : 'Access point') + ' saved and enabled. Restart without a USB host. Wi-Fi starts after ' + request.usb_timeout_seconds + ' seconds.' : 'Automatic Wi-Fi disabled.') :
-        data.message || 'Save unconfirmed. Refresh Network before retrying.'};
+        (!data.ok && data.message) || 'Save unconfirmed. Refresh Network before retrying.'};
     } catch {
-      if (state.netrunner === d) state.nrUsbResult = {ok:false, text:'Save unconfirmed. Refresh Network before retrying.'};
+      if (state.netrunner === d) state.nrUsbResult = {session, ok:false, text:'Save unconfirmed. Refresh Network before retrying.'};
     } finally {
+      state.nrUsbSaving = false;
       delete request.passphrase;
       state.netrunnerBusy = null;
       if (state.netrunner === d) { render(); await reloadNetrunner(); }
@@ -220,6 +227,9 @@ function netrunnerPanel() {
   if (!d) return (state.netrunnerBusy ? panel('NETWORK', kv('Operation', state.netrunnerBusy, false)) : loadingValues());
 
   let b = `<div class="toolbar"><button class="secondary" id="nrRefresh" ${state.netrunnerLoading || state.netrunnerBusy ? 'disabled' : ''}>REFRESH NETWORK</button></div>`;
+  if (state.nrUsbSaving) b += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
+  if (state.nrUsbResult) b += notice('Last startup request — ' + state.nrUsbResult.text,
+    state.nrUsbResult.ok ? '' : 'error');
   if (!d.reachable) {
     b += kv('Receiver', val('NOT READ', 'warnc'), false)
       + notice(d.reason || 'The receiver could not be read.');
@@ -313,7 +323,7 @@ function netrunnerPanel() {
         details += notice('This installation supports access point startup only. Joining an existing network is unavailable.');
       if (usb && !apAvailable)
         details += notice(d.classic_phone_handoff.automatic_wifi?.message || 'Refresh Network to verify the receiver and microSD card.');
-      if (state.netrunnerBusy) details += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
+      if (state.netrunnerBusy && !state.nrUsbSaving) details += `<p role="status">${esc(state.netrunnerBusy)}</p>`;
       if (state.nrWifiSetupError) details += notice(state.nrWifiSetupError, 'error');
       if (state.nrWifiSetupMode === 'CLIENT' && startupClient) {
         details += vrxStartupControls(d, true);
@@ -974,7 +984,12 @@ function bindNetrunner() {
   };
   $('#nrReadEmbeddedApChannels')?.addEventListener('click', readApChannels);
   $('#nrWifiSetup')?.addEventListener('click', () => {
+    if (state.netrunnerBusy) return;
     state.nrWifiSetupOpen = !state.nrWifiSetupOpen;
+    if (state.nrWifiSetupOpen) {
+      state.netrunnerRequest = null;
+      state.netrunnerLoading = false;
+    }
     render();
   });
   const startWifiSetup = async mode => {
@@ -1186,6 +1201,16 @@ function render() {
   bindNetrunner();
 }
 
+function pollNetwork() {
+  if (state.nrWifiSetupOpen && state.netrunner?.reachable) return;
+  if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
+    && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
+    && !$('#nrUsbPolicy')?.contains(document.activeElement)
+    && !$('#nrUsbPolicy')?.dataset?.edited
+    && !$('#nrEmbeddedApPassword')?.value && !$('#nrStartupPolicyForm')?.contains(document.activeElement)
+    && !$('#nrStartupPassword')?.value) reloadNetrunner();
+}
+
 const viewTheme = $('#view-theme');
 viewTheme?.addEventListener('change', () => {
   document.documentElement.dataset.theme = viewTheme.value === 'day' ? 'day' : '';
@@ -1193,12 +1218,7 @@ viewTheme?.addEventListener('change', () => {
 $('#advanced')?.addEventListener('change', () => render());
 
 render();
-setInterval(() => { if (!state.netrunnerBusy && !state.nrBoot && !$('#nrClientJoinForm')?.contains(document.activeElement)
-    && !$('#nrClientJoinPassword')?.value && !$('#nrEmbeddedApForm')?.contains(document.activeElement)
-    && !$('#nrUsbPolicy')?.contains(document.activeElement)
-    && !$('#nrUsbPolicy')?.dataset?.edited
-    && !$('#nrEmbeddedApPassword')?.value && !$('#nrStartupPolicyForm')?.contains(document.activeElement)
-    && !$('#nrStartupPassword')?.value) reloadNetrunner(); }, 15000);
+setInterval(pollNetwork, 15000);
 
 // An embedded view follows the desktop shell's presentation preferences.
 {
