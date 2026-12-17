@@ -137,6 +137,11 @@ function wifiCredentials(ssidId, passwordId, ssid, initial, disabled) {
       value="${initial ? esc(NR_DEFAULT_AP_PASSPHRASE) : ''}"${disabled}></label>`;
 }
 
+function vrxNextTimeout(policy) {
+  const seconds = policy?.usb_timeout_seconds;
+  return Number.isInteger(seconds) && seconds !== 45 ? seconds : 60;
+}
+
 function vrxStartupControls(d, client = false) {
   const policy = d.classic_phone_handoff.automatic_wifi;
   const busy = state.netrunnerBusy ? ' disabled' : '';
@@ -150,11 +155,13 @@ function vrxStartupControls(d, client = false) {
     html += kv('Saved mode', policy.mode === 'CLIENT' ? 'Client' : 'Access point', false);
   if (policy.installed && Number.isInteger(policy.usb_timeout_seconds))
     html += kv('Saved USB timeout', policy.usb_timeout_seconds + ' s', false);
-  if (policy.installed && policy.usb_timeout_seconds !== 60 && Number.isInteger(policy.usb_timeout_seconds))
+  if (policy.installed && policy.usb_timeout_seconds === 45)
+    html += notice('The next save uses 60 s. Change the timeout in Advanced to override it.');
+  else if (policy.installed && policy.usb_timeout_seconds !== 60 && Number.isInteger(policy.usb_timeout_seconds))
     html += notice('To restore the 60 s default, set USB connection timeout to 60 in Advanced before saving.');
   if (!wifiOperation(d, 'wifi.usb.policy'))
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
-  const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
+  const timeout = vrxNextTimeout(policy);
   let fields = wifiCredentials('nrUsbName', 'nrUsbPassword', client ? '' : netrunnerDefaultSsid(),
     !client && (!policy.installed || policy.enabled === false || policy.mode === 'CLIENT'), busy);
   if (client) fields += `<label><input id="nrUsbHidden" type="checkbox"${busy}> Hidden network</label>`;
@@ -183,11 +190,8 @@ function bindVrxUsbPolicy() {
     if (state.netrunnerBusy || d !== state.netrunner || (enabled && !form.reportValidity())) return;
     const request = {enabled, expected_boot_id:boot};
     if (enabled) {
-      // When the timeout field is hidden (Advanced off) keep the receiver's saved
-      // timeout rather than silently resetting it to the 60 s default.
       const field = $('#nrUsbSeconds');
-      const saved = d.classic_phone_handoff?.automatic_wifi?.usb_timeout_seconds;
-      Object.assign(request, {usb_timeout_seconds:field ? Number(field.value) : (Number.isInteger(saved) ? saved : 60),
+      Object.assign(request, {usb_timeout_seconds:field ? Number(field.value) : vrxNextTimeout(d.classic_phone_handoff?.automatic_wifi),
         ssid:$('#nrUsbName').value, passphrase:$('#nrUsbPassword').value});
       if (d.classic_phone_handoff.automatic_wifi.rtsp_supported === true) {
         const option = $('#nrUsbRtsp');
@@ -281,10 +285,18 @@ function netrunnerPanel() {
     const observedAp=d.observed_wifi_mode==null && d.observed_access_point?.state==='enabled' &&
       d.observed_access_point.interface==='wlan0' && contract?.schema==='ascent.widget.runtime-capabilities.v1' &&
       contract.receiver_session?.receiver_id && contract.receiver_session?.boot_id;
+    const usbStartup = vrxUsbPolicy(d) ? d.classic_phone_handoff.automatic_wifi : null;
     const mode=Object.hasOwn(modes,d.observed_wifi_mode)?modes[d.observed_wifi_mode]:
-      observedAp?'ACCESS POINT':'NOT READ';
+      observedAp?'ACCESS POINT':usbStartup?.usb_held===true?'OFF · USB connected':usbStartup?.radio_idle===true?'OFF':'NOT READ';
     const wifi=d.observed_wifi||{};
     let details=kv('Mode',mode,false);
+    if (usbStartup?.installed && Object.hasOwn(modes,usbStartup.mode)) {
+      details += kv('Saved mode',usbStartup.mode==='AP'?'Access point':'Client',false);
+      details += kv('Automatic Wi-Fi',usbStartup.enabled?'Enabled':'Disabled',false);
+      if (Number.isInteger(usbStartup.usb_timeout_seconds))
+        details += kv('Saved USB timeout',usbStartup.usb_timeout_seconds+' s',false);
+    }
+    if (usbStartup?.message && !state.nrWifiSetupOpen) details += notice(usbStartup.message);
     if (d.observed_wifi_mode === 'CLIENT') {
       const status = wifi.associated === true ? val('CONNECTED', 'okc')
         : wifi.associated === false ? val('DISCONNECTED', 'muted') : val('NOT OBSERVED', 'muted');

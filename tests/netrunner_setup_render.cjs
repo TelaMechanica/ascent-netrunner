@@ -134,6 +134,13 @@ function widget() {
   const closed = vrx.run('netrunnerPanel()');
   assert.match(closed,/Ascent VRX/);
   assert.doesNotMatch(closed,/RTSP STARTUP/);
+  vrx.run("Object.assign(state.netrunner.classic_phone_handoff,{rtsp:{running:false,listening:false},automatic_wifi:{usb_held:true,mode:'AP',installed:true,enabled:true,usb_timeout_seconds:45,message:'Update NetRunner in Widget Manager.'}})");
+  const held = vrx.run('netrunnerPanel()');
+  assert.match(held,/OFF · USB connected/);
+  assert.match(held,/Saved mode.*Access point/s);
+  assert.match(held,/Update NetRunner in Widget Manager/);
+  assert.match(held,/RTSP STARTUP.*No listener/s);
+  vrx.run("state.netrunner.classic_phone_handoff.automatic_wifi={installed:false,enabled:false}");
   for (const [running,listening,expected] of [[true,false,/Profile running.*Yes.*No listener/s],
       [false,true,/Profile running.*No.*Listening/s],[null,null,/Unknown.*Unknown/s]]) {
     vrx.run('state.netrunner.classic_phone_handoff.rtsp='+JSON.stringify({running,listening}));
@@ -176,6 +183,7 @@ function widget() {
   const edit = vrx.run('netrunnerPanel()');
   // Editing an installed policy preserves the saved timeout and does NOT refill
   // the default password (so a re-save never clobbers the operator's password).
+  assert.match(edit,/next save uses 60 s/i);
   assert.match(edit,/Saved USB timeout[\s\S]*45 s[\s\S]*nrUsbDisable/);
   assert.doesNotMatch(edit,/id="nrUsbPassword"[^>]+value="12345678"/);
   assert.match(edit,/id="nrUsbPassword"[^>]+value=""/);
@@ -198,7 +206,7 @@ function widget() {
   }
 }
 
-// The ACTUAL submitted usb-policy request must keep the saved timeout when the
+// Use the requested 60 seconds for a legacy 45-second setting when the
 // Advanced timeout field is hidden, and use the edited value when it is shown.
 (async () => {
   const vrx = widget();
@@ -223,11 +231,11 @@ function widget() {
     bindVrxUsbPolicy(); __submit({preventDefault(){}});
   `);
   await new Promise(resolve => setImmediate(resolve));
-  assert.match(vrx.run('state.nrUsbResult.text'), /Access point saved and enabled.*45 seconds/);
+  assert.match(vrx.run('state.nrUsbResult.text'), /Access point saved and enabled.*60 seconds/);
   const hidden = vrx.run('globalThis.__posted');
   assert.equal(hidden.route, 'startup/usb-policy');
   assert.equal(hidden.body.enabled, true);
-  assert.equal(hidden.body.usb_timeout_seconds, 45);   // saved timeout kept, not reset to 60
+  assert.equal(hidden.body.usb_timeout_seconds, 60);
   assert.equal(hidden.body.ssid, 'MYNET');
   // With Advanced on and the field edited, the edited value is submitted.
   vrx.run(`globalThis.__els['#nrUsbSeconds'] = {value: '120'}; globalThis.__posted = null;
@@ -261,11 +269,11 @@ function widget() {
     '#nrUsbSave': {addEventListener:(k,h)=>{if(k==='click') globalThis.submit=h;}},
     '#nrUsbName':{value:'fixture'}, '#nrUsbPassword':{value:'fixture-only'}, '#nrUsbHidden':{checked:true}};
     document.querySelector=s=>fields[s]||null;
-    post=async (route, body)=>{globalThis.payload=JSON.stringify([route,body]);return {ok:true,data:{enabled:true,mode:'CLIENT',usb_timeout_seconds:45,ok:true}}};
+    post=async (route, body)=>{globalThis.payload=JSON.stringify([route,body]);return {ok:true,data:{enabled:true,mode:'CLIENT',usb_timeout_seconds:60,ok:true}}};
     bindVrxUsbPolicy(); submit({preventDefault(){}});`);
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(JSON.parse(w.run('payload')),['startup/usb-policy',{
-    enabled:true, expected_boot_id:'fixture-boot',usb_timeout_seconds:45,ssid:'fixture',
+    enabled:true, expected_boot_id:'fixture-boot',usb_timeout_seconds:60,ssid:'fixture',
     passphrase:'fixture-only',hidden:true,mode:'CLIENT'}]);
   assert.equal(w.run("fields['#nrUsbPassword'].value"),'');
   assert.equal(w.run('state.nrUsbResult.ok'),true);
