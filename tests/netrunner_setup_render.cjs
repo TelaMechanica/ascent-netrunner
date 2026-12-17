@@ -160,6 +160,9 @@ function widget() {
   assert.match(vrx.run('netrunnerPanel()'),/id="nrUsbSeconds"[^>]+value="60"/);
   vrx.run('document.querySelector = (s => null)');
   vrx.run('state.netrunner.classic_phone_handoff.automatic_wifi={installed:true,enabled:true,usb_timeout_seconds:45}');
+  vrx.run("state.netrunner.classic_phone_handoff.automatic_wifi.enabled=false");
+  assert.match(vrx.run('netrunnerPanel()'),/id="nrUsbPassword"[^>]+value="12345678"/);
+  vrx.run("state.netrunner.classic_phone_handoff.automatic_wifi.enabled=true");
   const edit = vrx.run('netrunnerPanel()');
   // Editing an installed policy preserves the saved timeout and does NOT refill
   // the default password (so a re-save never clobbers the operator's password).

@@ -150,7 +150,7 @@ function vrxStartupControls(d, client = false) {
     return html + notice(policy.message || 'Refresh Network to verify the receiver and microSD card.');
   const timeout = Number.isInteger(policy.usb_timeout_seconds) ? policy.usb_timeout_seconds : 60;
   let fields = wifiCredentials('nrUsbName', 'nrUsbPassword', client ? '' : netrunnerDefaultSsid(),
-    !client && !policy.installed, busy);
+    !client && (!policy.installed || policy.enabled === false || policy.mode === 'CLIENT'), busy);
   if (client) fields += `<label><input id="nrUsbHidden" type="checkbox"${busy}> Hidden network</label>`;
   if (advancedOn())
     fields += kvControl('USB connection timeout (s)', `<input id="nrUsbSeconds" type="number" min="5" max="600" step="1" value="${timeout}"${busy}>`);
